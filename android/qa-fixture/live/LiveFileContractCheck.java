@@ -26,6 +26,21 @@ public final class LiveFileContractCheck {
     reject(()->LiveFileActivity.number(new JSONObject("{\"size\":\"42\"}"),"size"));
     check(LiveFileActivity.fileName("../x\\y\u202ez").equals(".._x_y_z"));
     check(LiveFileActivity.fileName("...").equals("download"));
-    System.out.println("12 Android live-file protocol checks passed (JVM)");
+    String video="v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n";
+    String send="a=sendonly\r\n", receive="a=recvonly\r\n";
+    LiveFileActivity.validateSdp(video+send+candidate("host"),false,true,true);
+    LiveFileActivity.validateSdp(video+receive+candidate("relay"),true,true,false);
+    reject(()->LiveFileActivity.validateSdp(video+send+candidate("relay"),true,true,false));
+    reject(()->LiveFileActivity.validateSdp(video+"a=sendrecv\r\n"+candidate("host"),false,true,false));
+    reject(()->LiveFileActivity.validateSdp(video+candidate("host"),false,true,false));
+    reject(()->LiveFileActivity.validateSdp(video+receive+receive+candidate("host"),false,true,false));
+    reject(()->LiveFileActivity.validateSdp(video+receive+candidate("host")+"m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",false,true,false));
+    reject(()->LiveFileActivity.validateSdp(video+receive+candidate("host")+file,false,true,false));
+    reject(()->LiveFileActivity.validateSdp(video+receive+candidate("relay"),false,true,false));
+    reject(()->LiveFileActivity.validateSdp(video+receive+candidate("host")+candidate("relay"),true,true,false));
+    int[] tall=LiveFileActivity.screenSize(1080,2400),wide=LiveFileActivity.screenSize(2400,1080);
+    check(tall[0]==576&&tall[1]==1280);
+    check(wide[0]==1280&&wide[1]==576);
+    System.out.println("24 Android live-file and screen protocol checks passed (JVM)");
   }
 }
