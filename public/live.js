@@ -16,7 +16,7 @@ export class LiveTools {
   el('liveScreenMenu').onclick=()=>this.open('screen');el('liveFileMenu').onclick=()=>this.open('file');
   el('liveStart').onclick=()=>this.start().catch(e=>this.fail(e));
   el('liveAccept').onclick=()=>this.accept().catch(e=>this.fail(e));
-  el('liveSave').onclick=()=>this.save().catch(e=>this.fail(e));
+  el('liveSave').onclick=()=>{const s=this.active;this.save(s).catch(e=>this.fail(e,s))};
   el('liveCancel').onclick=()=>{this.stop('已结束',true);el('liveDialog').close()};
   el('liveDialog').addEventListener('cancel',()=>this.stop('已结束',true));
  }
@@ -52,8 +52,8 @@ export class LiveTools {
  async capture(s){if(this.active!==s||s.phase!=='capture')return;s.phase='picking';el('liveCapture').hidden=true;const stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:false});if(this.active!==s){stream.getTracks().forEach(t=>t.stop());return}s.stream=stream;stream.getVideoTracks()[0].addEventListener('ended',()=>{if(this.active===s)this.stop('屏幕共享已停止',true)},{once:true});await this.offer(s)}
  async connect(s){if(!window.RTCPeerConnection)throw Error('浏览器不支持实时直连');const iceServers=s.mode==='relay'?(await this.post('live-relay')).iceServers:[{urls:'stun:stun.cloudflare.com:3478'}];if(this.active!==s)return;
   const pc=s.pc=new RTCPeerConnection({iceTransportPolicy:s.mode==='relay'?'relay':'all',iceServers});
-  pc.onconnectionstatechange=()=>{if(this.active!==s)return;const state=pc.connectionState;if(state==='connected'){clearTimeout(s.drop);if(s.kind==='screen'){clearTimeout(s.timer);this.status((s.direction==='send'?'正在共享屏幕':'正在观看屏幕')+' · '+route(s.mode))}}
-   if(state==='disconnected'){this.status('连接中断，等待恢复…');clearTimeout(s.drop);s.drop=setTimeout(()=>{if(this.active===s)this.stop('连接中断，未完成的接收已取消',true)},8000)}if(state==='failed'||state==='closed')this.stop('连接失败，可手动切换连接方式后重试',true)};
+  pc.onconnectionstatechange=()=>{if(this.active!==s)return;const state=pc.connectionState;if(state==='connected'){const recovered=!!s.drop;clearTimeout(s.drop);s.drop=null;if(s.kind==='screen'){clearTimeout(s.timer);this.status((s.direction==='send'?'正在共享屏幕':'正在观看屏幕')+' · '+route(s.mode))}else if(recovered){if(['receiving','sending','finishing'].includes(s.phase))this.progress(s);else if(s.phase==='save')this.status(`${s.name} · ${bytes(s.total)} · ${route(s.mode)}`);else if(s.phase==='meta')this.status('等待对方选择保存位置')}}
+   if(state==='disconnected'&&s.phase!=='completed'){this.status('连接中断，等待恢复…');clearTimeout(s.drop);s.drop=setTimeout(()=>{if(this.active===s)this.stop('连接中断，未完成的接收已取消',true)},8000)}if(state==='failed'||state==='closed')this.stop('连接失败，可手动切换连接方式后重试',true)};
   if(s.kind==='file'&&s.direction==='receive')pc.ondatachannel=e=>{if(e.channel.label!=='live-file'||s.dc||e.channel.ordered!==true||e.channel.maxRetransmits!=null||e.channel.maxPacketLifeTime!=null){e.channel.close();return}this.channel(s,e.channel)};
   if(s.kind==='screen'&&s.direction==='receive')pc.ontrack=e=>{if(this.active!==s||e.track.kind!=='video')return;const v=el('liveVideo');if(v.srcObject)return;v.srcObject=new MediaStream([e.track]);v.hidden=false;v.play().catch(()=>{})};
   return pc;
@@ -73,11 +73,11 @@ export class LiveTools {
   const v=JSON.parse(data);if(s.direction==='receive'&&s.phase==='answering'&&v.op==='file'&&typeof v.name==='string'&&Number.isSafeInteger(v.size)&&v.size>=0){s.name=filename(v.name);s.total=v.size;s.phase='save';this.status(`${s.name} · ${bytes(s.total)} · ${route(s.mode)}`);this.draw();return}
   if(s.direction==='send'&&s.phase==='meta'&&v.op==='ready'){s.phase='sending';s.total=s.file.size;clearTimeout(s.timer);this.progress(s);this.pump(s).catch(e=>this.fail(e,s));return}
   if(s.direction==='send'&&['sending','finishing'].includes(s.phase)&&v.op==='ack'&&Number.isSafeInteger(v.offset)&&v.offset>s.ack&&v.offset<=s.offset){s.ack=v.offset;this.progress(s);this.pump(s).catch(e=>this.fail(e,s));return}
-  if(s.direction==='receive'&&s.phase==='receiving'&&v.op==='end'&&s.offset===s.total){await s.writer.close();s.writer=null;if(this.active!==s)return;dc.send(JSON.stringify({op:'done'}));s.phase='completed';this.status('已保存 '+s.name+' · '+bytes(s.total));return}
+  if(s.direction==='receive'&&s.phase==='receiving'&&v.op==='end'&&s.offset===s.total){await s.writer.close();s.writer=null;if(this.active!==s)return;s.phase='completed';clearTimeout(s.timer);this.status('已保存 '+s.name+' · '+bytes(s.total));try{dc.send(JSON.stringify({op:'done'}))}catch{this.stop('',false)}return}
   if(s.direction==='send'&&s.phase==='finishing'&&s.ack===s.total&&v.op==='done'){this.stop('对方已保存 '+s.file.name+' · '+bytes(s.total),true);return}
   throw Error('文件协议或接收状态不符');
  }
- async save(){const s=this.active;if(s?.phase!=='save')return;s.phase='picking';this.draw();const handle=await window.showSaveFilePicker({suggestedName:s.name});if(this.active!==s)return;const writer=await handle.createWritable();if(this.active!==s){await writer.abort();return}s.writer=writer;s.phase='receiving';clearTimeout(s.timer);s.dc.send(JSON.stringify({op:'ready'}));this.progress(s)}
+ async save(s){if(this.active!==s||s?.phase!=='save')return;s.phase='picking';this.draw();const handle=await window.showSaveFilePicker({suggestedName:s.name});if(this.active!==s)return;const writer=await handle.createWritable();if(this.active!==s){await writer.abort();return}s.writer=writer;s.phase='receiving';clearTimeout(s.timer);s.dc.send(JSON.stringify({op:'ready'}));this.progress(s)}
  progress(s){const at=s.direction==='send'?s.ack:s.offset;this.status(`${s.direction==='send'?'发送':'接收'} ${bytes(at)} / ${bytes(s.total)} · ${route(s.mode)}`);clearTimeout(s.timer);s.timer=setTimeout(()=>{if(this.active===s)this.stop('传输长时间无进展，已取消',true)},90_000)}
  async pump(s){if(this.active!==s||s.phase!=='sending'||s.pumping)return;s.pumping=true;try{
   while(this.active===s&&s.offset<s.total&&s.offset-s.ack<WINDOW&&s.dc.bufferedAmount<WINDOW){const end=Math.min(s.offset+CHUNK,s.total,s.ack+WINDOW),part=await s.file.slice(s.offset,end).arrayBuffer();if(this.active!==s)return;s.dc.send(part);s.offset=end}

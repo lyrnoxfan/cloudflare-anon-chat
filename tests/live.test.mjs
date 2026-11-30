@@ -39,7 +39,7 @@ before(async()=>{
  assert.equal((await api(pb,room()+'/join',{password:'test-password-live'})).status,200);
  await Promise.all([pa,pb].map(async p=>{await p.goto(base+'/?room='+rid);await p.waitForFunction(()=>document.getElementById('connection').textContent.includes('已建立')&&document.getElementById('count').textContent==='2 人在线')}));
  // Keep native createWritable/OPFS I/O; replace only the platform-specific save dialog.
- await pb.evaluate(()=>{window.showSaveFilePicker=async({suggestedName})=>(await navigator.storage.getDirectory()).getFileHandle(suggestedName,{create:true})});
+ await pb.evaluate(opfsPicker);
 },{timeout:60000});
 after(async()=>{await browser?.close();app?.kill('SIGTERM');turn?.kill('SIGTERM');if(app&&app.exitCode===null)await new Promise(r=>app.once('exit',r));if(temp)rmSync(temp,{recursive:true,force:true});assert.deepEqual(errors,[])});
 
@@ -53,6 +53,69 @@ test('private room signal isolation, explicit acceptance and cancellation',async
  assert.equal((await api(pa,'/api/r/lobby/live-relay',{})).status,503);
  await openTool(pa,'#liveScreenMenu');await pa.locator('#liveStart').click();await pb.locator('#liveAccept').waitFor();
  assert.equal(await pb.evaluate(()=>window.livePCs.length),0);assert.equal(await pc.locator('#liveDialog').isVisible(),false);await pb.locator('#liveCancel').click();await dialogStatus(pa,'对方已拒绝');await close(pa);
+});
+
+async function offerBytes(name, buffer, mode='direct'){
+ await openTool(pa,'#liveFileMenu');await pa.locator('#liveMode').selectOption(mode);
+ await pa.locator('#liveFile').setInputFiles({name,mimeType:'application/octet-stream',buffer});
+ await openSession(pa);await pb.locator('#liveSave').waitFor({timeout:20000});
+}
+const opfsPicker=()=>{window.showSaveFilePicker=async({suggestedName})=>(await navigator.storage.getDirectory()).getFileHandle(suggestedName,{create:true})};
+
+test('a dismissed old picker must not cancel a new transfer', {timeout:55000}, async()=>{
+ await pb.evaluate(()=>{window.showSaveFilePicker=()=>new Promise((_,reject)=>{window.rejectOldPicker=reject})});
+ try{
+  await offerBytes('old.bin',Buffer.from('old'));await pb.locator('#liveSave').click();
+  await pb.waitForFunction(()=>typeof window.rejectOldPicker==='function');
+  await close(pa);await dialogStatus(pb,'已拒绝或结束');await close(pb);
+  await offerBytes('new.bin',Buffer.from('new'));
+  await pb.evaluate(async()=>{window.rejectOldPicker(new DOMException('用户取消','AbortError'));await new Promise(r=>setTimeout(r,0))});
+  assert.equal(await pb.locator('#liveSave').isVisible(),true);
+  await pb.evaluate(opfsPicker);await pb.locator('#liveSave').click();await dialogStatus(pa,'对方已保存');
+ }finally{await pb.evaluate(opfsPicker)}
+});
+
+test('saved file remains confirmed locally if the final acknowledgement cannot be sent', {timeout:40000},async()=>{
+ const name='ack-lost.bin', input=Buffer.from('saved even if peer cannot be notified');
+ await pb.evaluate(()=>{
+  window.liveOriginalSend=RTCDataChannel.prototype.send;
+  RTCDataChannel.prototype.send=function(data){
+   if(typeof data==='string'&&JSON.parse(data).op==='done')throw new DOMException('test connection closed','InvalidStateError');
+   return window.liveOriginalSend.call(this,data);
+  };
+ });
+ try{
+  await offerBytes(name,input);await pb.locator('#liveSave').click();await dialogStatus(pb,'已保存 '+name);
+  const actual=await pb.evaluate(async name=>{const f=await (await (await navigator.storage.getDirectory()).getFileHandle(name)).getFile();return f.text()},name);
+  assert.equal(actual,input.toString());
+  assert.equal((await pa.locator('#liveStatus').textContent()).includes('对方已保存'),false);
+ }finally{await pb.evaluate(()=>{RTCDataChannel.prototype.send=window.liveOriginalSend;delete window.liveOriginalSend})}
+});
+
+for(const mode of ['direct','relay'])test(`${mode}: interrupted write preserves destination and can be restarted`,{skip:mode==='relay'&&!relay,timeout:65000},async()=>{
+ const name='interrupted.'+mode;
+ await pb.evaluate(async name=>{
+  const handle=await (await navigator.storage.getDirectory()).getFileHandle(name,{create:true});
+  const initial=await handle.createWritable();await initial.write('original');await initial.close();
+  window.showSaveFilePicker=async()=>({createWritable:async()=>{
+   const writer=await handle.createWritable();return {
+    write:async data=>{await writer.write(data);window.liveWriteStarted=true;await new Promise(r=>{window.releaseLiveWrite=r})},
+    abort:async()=>{await writer.abort();window.liveWriteAborted=true}, close:()=>writer.close()
+   };
+  }});
+ },name);
+ const input=randomBytes(1024*1024+29);
+ try{
+  await offerBytes(name,input,mode);await pb.locator('#liveSave').click();await pb.waitForFunction(()=>window.liveWriteStarted===true);
+  await pb.evaluate(()=>window.livePCs.at(-1).close());
+  await pb.waitForFunction(()=>window.liveWriteAborted===true);await dialogStatus(pb,'传输连接已结束');await pb.evaluate(()=>window.releaseLiveWrite?.());
+  const read=()=>pb.evaluate(async name=>{const f=await (await (await navigator.storage.getDirectory()).getFileHandle(name)).getFile();return f.text()},name);
+  assert.equal(await read(),'original');
+  await pb.evaluate(opfsPicker);await close(pb);await close(pa);
+  await offerBytes(name,input,mode);await pb.locator('#liveSave').click();await dialogStatus(pa,'对方已保存');
+  const saved=await pb.evaluate(async name=>{const f=await (await (await navigator.storage.getDirectory()).getFileHandle(name)).getFile();return [f.size,[...new Uint8Array(await crypto.subtle.digest('SHA-256',await f.arrayBuffer()))].map(x=>x.toString(16).padStart(2,'0')).join('')]},name);
+  assert.deepEqual(saved,[input.length,createHash('sha256').update(input).digest('hex')]);
+ }finally{await pb.evaluate(()=>{window.releaseLiveWrite?.();delete window.liveWriteStarted;delete window.liveWriteAborted});await pb.evaluate(opfsPicker)}
 });
 
 for(const mode of ['direct','relay'])test(`${mode}: streaming byte-for-byte file and no persisted chat attachment`,{skip:mode==='relay'&&!relay,timeout:120000},async()=>{
