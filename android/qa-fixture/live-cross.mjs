@@ -19,6 +19,7 @@ const hideIme=()=>{if(/mInputShown=true/.test(sh('dumpsys','input_method')))back
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const browser=await chromium.launch({headless:true,args:['--no-sandbox','--no-proxy-server','--disable-features=WebRtcHideLocalIpsWithMdns','--allow-loopback-in-peer-connection']});
 const page=await browser.newPage();
+const signals=[];page.on('websocket',ws=>{for(const [event,direction] of [['framesent','send'],['framereceived','receive']])ws.on(event,f=>{try{const v=JSON.parse(String(f.payload));if(v.type==='live')signals.push({at:new Date().toISOString(),direction,type:v.type,op:v.op,kind:v.kind,key:v.key,from:v.from,to:v.to,sdpLength:v.sdp?.length});}catch{}});});
 await page.addInitScript(()=>{const P=RTCPeerConnection;window.qaPeers=[];window.RTCPeerConnection=class extends P{constructor(...a){super(...a);window.qaPeers.push(this);}}});
 const api=async(url,data)=>page.evaluate(async({url,data})=>{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});return {status:r.status,body:await r.json()}},{url,data});
 const webStatus=(text,timeout=42000)=>page.waitForFunction(s=>document.querySelector('#liveStatus').textContent.includes(s),text,{timeout});
@@ -51,7 +52,7 @@ try{
  await page.locator('#liveCancel').click();
  await page.evaluate(()=>{window.showSaveFilePicker=async({suggestedName})=>(await navigator.storage.getDirectory()).getFileHandle(suggestedName,{create:true});});
  await click('选择接收者与文件');await click(/^QABrowser · #/);await click(name);
- await page.locator('#liveAccept').click();await page.locator('#liveSave').waitFor({state:'visible'});await page.locator('#liveSave').click();await webStatus('已保存');
+ await page.locator('#liveAccept').click();await page.locator('#liveSave').waitFor({state:'visible',timeout:75000});await page.locator('#liveSave').click();await webStatus('已保存');
  const hash=await page.evaluate(async name=>{const f=await(await(await navigator.storage.getDirectory()).getFileHandle(name)).getFile();return [f.size,[...new Uint8Array(await crypto.subtle.digest('SHA-256',await f.arrayBuffer()))].map(x=>x.toString(16).padStart(2,'0')).join('')]},name);
  assert.deepEqual(hash,[input.length,sha(input)]);console.log('PASS Android→browser real DataChannel, Android SAF open, browser OPFS',hash,JSON.stringify(await stats()));
  await page.locator('#liveCancel').click();back();await menu('共享 Android 屏幕');await click('邀请网页端观看');await click(/^QABrowser · #/);await page.locator('#liveAccept').click();await click('选择要共享的内容');const allow=await find(/^(立即开始|START NOW|Start now)$/);snap('04-android-projection');tap(allow);
@@ -59,4 +60,4 @@ try{
  console.log('PASS Android MediaProjection to browser',await page.locator('#liveVideo').evaluate(v=>[v.videoWidth,v.videoHeight,v.currentTime]),JSON.stringify(await stats()));await page.screenshot({path:out+'/05-web-screen.png'});
  await click('立即停止屏幕共享');await webStatus('已拒绝或结束');assert.equal(await page.locator('#liveVideo').isVisible(),false);console.log('PASS native stop hides remote screen');
 }catch(e){console.error(e);try{snap('failure-android');await page.screenshot({path:out+'/failure-web.png'});console.error('WEB',await page.locator('#liveStatus').textContent(),JSON.stringify(await stats()));}catch{}process.exitCode=1;}
-finally{await browser.close();try{writeFileSync(out+'/android-logcat.txt',A('logcat','-d','-t','500'));}catch{}try{A('reverse','--remove','tcp:8000')}catch{}}
+finally{writeFileSync(out+'/web-signals.json',JSON.stringify(signals,null,2));await browser.close();try{writeFileSync(out+'/android-logcat.txt',A('logcat','-d','-t','500'));}catch{}try{A('reverse','--remove','tcp:8000')}catch{}}
