@@ -49,11 +49,11 @@ try{
  const rtc=await stats();assert.equal(rtc.ice,'connected');assert.equal(rtc.dtls,'connected');assert.ok(rtc.candidatePair.every(x=>x==='host'));console.log('PASS browser→Android real DataChannel, Android SAF, size='+bytes.length+' SHA256='+sha(bytes),JSON.stringify(rtc));snap('03-native-saved');
  await page.locator('#liveCancel').click();
  await page.evaluate(()=>{window.showSaveFilePicker=async({suggestedName})=>(await navigator.storage.getDirectory()).getFileHandle(suggestedName,{create:true});});
- await click('选择接收者与文件');await click('QABrowser');await click(name);
+ await click('选择接收者与文件');await click(/^QABrowser · #/);await click(name);
  await page.locator('#liveAccept').click();await page.locator('#liveSave').waitFor({state:'visible'});await page.locator('#liveSave').click();await webStatus('已保存');
  const hash=await page.evaluate(async name=>{const f=await(await(await navigator.storage.getDirectory()).getFileHandle(name)).getFile();return [f.size,[...new Uint8Array(await crypto.subtle.digest('SHA-256',await f.arrayBuffer()))].map(x=>x.toString(16).padStart(2,'0')).join('')]},name);
  assert.deepEqual(hash,[input.length,sha(input)]);console.log('PASS Android→browser real DataChannel, Android SAF open, browser OPFS',hash,JSON.stringify(await stats()));
- await page.locator('#liveCancel').click();back();await menu('共享 Android 屏幕');await click('邀请网页端观看');await click('QABrowser');await page.locator('#liveAccept').click();await click('选择要共享的内容');const allow=await find(/^(立即开始|START NOW|Start now)$/);snap('04-android-projection');tap(allow);
+ await page.locator('#liveCancel').click();back();await menu('共享 Android 屏幕');await click('邀请网页端观看');await click(/^QABrowser · #/);await page.locator('#liveAccept').click();await click('选择要共享的内容');const allow=await find(/^(立即开始|START NOW|Start now)$/);snap('04-android-projection');tap(allow);
  await page.waitForFunction(()=>{const v=document.querySelector('#liveVideo');return v.videoWidth>0&&v.currentTime>0},null,{timeout:65000});
  console.log('PASS Android MediaProjection to browser',await page.locator('#liveVideo').evaluate(v=>[v.videoWidth,v.videoHeight,v.currentTime]),JSON.stringify(await stats()));await page.screenshot({path:out+'/05-web-screen.png'});
  await click('立即停止屏幕共享');await webStatus('已拒绝或结束');assert.equal(await page.locator('#liveVideo').isVisible(),false);console.log('PASS native stop hides remote screen');
