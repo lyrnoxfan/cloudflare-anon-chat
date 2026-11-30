@@ -1344,7 +1344,7 @@ public final class ChatFragment extends Fragment {
     new AlertDialog.Builder(getActivity())
         .setTitle("轻聊")
         .setItems(
-            new String[] {"公共大厅", "创建私密房间", "通过房号加入", "复制房间链接", "在线成员", "语音/视频通话（测试）", "关于此版本"},
+            new String[] {"公共大厅", "创建私密房间", "通过房号加入", "复制房间链接", "在线成员", "语音/视频通话（测试）", "大文件直传", "关于此版本"},
             (d, w) -> {
               switch (w) {
                 case 0:
@@ -1366,6 +1366,11 @@ public final class ChatFragment extends Fragment {
                   nativeCallMenu();
                   break;
                 case 6:
+                  if (session == null) { toast("请先设置昵称"); break; }
+                  startActivity(new Intent(getActivity(), LiveFileActivity.class)
+                      .putExtra("room", room).putExtra("session", session.optString("id", "")));
+                  break;
+                case 7:
                   new AlertDialog.Builder(getActivity())
                       .setTitle("轻聊 Android · 实验版")
                       .setMessage(

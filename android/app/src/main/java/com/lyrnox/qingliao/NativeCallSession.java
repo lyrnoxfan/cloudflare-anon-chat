@@ -210,7 +210,7 @@ final class NativeCallSession {
     listener.onLocalVideo(videoTrack, egl.getEglBaseContext());
   }
 
-  private void initializeFactory() {
+  static void initWebRtc(Context context) {
     synchronized (INIT_LOCK) {
       if (!initialized) {
         PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(context)
@@ -218,6 +218,10 @@ final class NativeCallSession {
         initialized = true;
       }
     }
+  }
+
+  private void initializeFactory() {
+    initWebRtc(context);
     // A camera track alone does not install Android video codecs. Both publisher
     // encoding and subscriber decoding need explicit factories sharing our EGL context.
     factory = PeerConnectionFactory.builder()
