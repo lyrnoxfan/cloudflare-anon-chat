@@ -1,5 +1,6 @@
 import {AwsClient} from 'aws4fetch';
 import {Env,Session,LIMITS,Fault,need,id,now,text,cid,json,body,session,roomAuth,rate,origin,sha,password,equal,signed,capability,verifyCap,mediaKind,publicMessage,normalizeNickname} from './shared';
+import {relayServers,liveRelayReady} from './live';
 export {ChatRoom} from './room';
 export class Guard {
  constructor(private state:DurableObjectState){}
@@ -49,7 +50,12 @@ export default {
    if(op==='join'&&req.method==='POST'){
      await rate(env,'join:ip:'+ip,40,60000);await rate(env,'join:ip:'+ip+':'+rid,10,60000);await rate(env,'join:s:'+s.id+':'+rid,10,60000);const r=await env.DB.prepare("SELECT * FROM rooms WHERE id=? AND status='active'").bind(rid).first<any>();need(r,404,'房间不存在');if(r.kind==='private'){const b=await body(req);const pw=text(b.password,LIMITS.passwordMax,LIMITS.passwordMin);need(equal(await password(pw,r.salt,r.iterations),r.password_hash),403,'房间口令不正确');await env.DB.prepare('INSERT INTO room_sessions(room_id,session_id,expires) VALUES(?,?,?) ON CONFLICT(room_id,session_id) DO UPDATE SET expires=excluded.expires').bind(rid,s.id,now()+LIMITS.grantMs).run()}return json({id:r.id,name:r.name,kind:r.kind})
    }
-   await roomAuth(env,rid,s);
+   const room=await roomAuth(env,rid,s);
+   if(op==='live-relay'&&req.method==='POST'){
+     need(room.kind==='private'&&env.LIVE_RELAY_ENABLED==='true'&&liveRelayReady(env),503,'此房间未启用服务器中继');
+     await rate(env,'live-turn:s:'+s.id,4,600000);await rate(env,'live-turn:ip:'+ip,12,600000);
+     return json({iceServers:await relayServers(env,s.id)});
+   }
    if(op==='upload-content'&&req.method==='PUT'){
      const u=await env.DB.prepare("SELECT * FROM uploads WHERE id=? AND room_id=? AND author=? AND status='pending' AND expires>?").bind(arg,rid,s.id,now()).first<any>();need(u,403,'上传授权无效或已过期');
      need(Number(req.headers.get('content-length'))===u.size,413,'上传大小与授权不符');need(req.headers.get('content-type')===u.mime,415,'上传类型与授权不符');need(req.body,400,'上传内容缺失');
@@ -75,7 +81,7 @@ export default {
    const headers=new Headers(req.headers);headers.set('x-chat-session',JSON.stringify(s));headers.set('x-chat-room',rid);headers.set('x-chat-ip',ip);
    return await env.ROOMS.get(env.ROOMS.idFromName(rid)).fetch(new Request(req,{headers}));
  }
- const res=await env.ASSETS.fetch(req);const h=new Headers(res.headers);h.set('X-Content-Type-Options','nosniff');h.set('Referrer-Policy','no-referrer');h.set('Permissions-Policy','camera=(self), microphone=(self)');h.set('Content-Security-Policy',"default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self' wss: https://*.r2.cloudflarestorage.com https://cloudflareinsights.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");return new Response(res.body,{status:res.status,headers:h});
+ const res=await env.ASSETS.fetch(req);const h=new Headers(res.headers);h.set('X-Content-Type-Options','nosniff');h.set('Referrer-Policy','no-referrer');h.set('Permissions-Policy','camera=(self), microphone=(self), display-capture=(self)');h.set('Content-Security-Policy',"default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self' wss: https://*.r2.cloudflarestorage.com https://cloudflareinsights.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");return new Response(res.body,{status:res.status,headers:h});
  }catch(e){console.error('chat request failure',new URL(req.url).pathname,e instanceof Error?e.name+': '+e.message:'unknown');if(e instanceof Fault)return json({error:e.message},e.status);return json({error:'服务暂时不可用，请稍后重试'},500)}}
 } satisfies ExportedHandler<Env>;
 export async function uploadURL(env:Env,u:any,base:string){if(env.DEV_LOCAL==='true'&&['localhost','127.0.0.1'].includes(new URL(base).hostname))return new URL(`/api/r/${u.room_id}/local-upload/${u.id}`,base).href;

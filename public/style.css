@@ -111,3 +111,11 @@ body{position:fixed;inset:var(--viewport-top,0px) 0 auto;width:100%;height:var(-
 .call-panel:fullscreen #videos{grid-template-columns:repeat(auto-fit,minmax(200px,1fr));align-content:center}
 .call-panel:fullscreen #videos video{max-height:none}
 @media(max-width:600px){.call-panel.is-fullscreen #videos{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}}
+
+.live-dialog #liveSetup { display:grid; gap:.8rem; }
+.live-dialog #liveSetup[hidden], .live-dialog [hidden] { display:none !important; }
+.live-dialog select { display:block; width:100%; padding:.55rem; color:inherit; border-radius:.5rem; background:transparent; }
+.live-dialog option { color:CanvasText; background:Canvas; }
+.live-dialog #liveStatus { overflow-wrap:anywhere; }
+.live-dialog:has(video:not([hidden])) { width:min(880px,94vw); }
+.live-dialog video { display:block; width:100%; max-height:62vh; background:#101010; border-radius:.5rem; }

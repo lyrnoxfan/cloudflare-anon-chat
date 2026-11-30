@@ -27,7 +27,7 @@
         <button id="menuToggle" class="icon-button back-button" type="button" aria-label="返回房间导航" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 5-7 7 7 7M7 12h14"/></svg></button>
         <span class="room-avatar" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 1-8 8H5l-3 3V11a9 9 0 0 1 18 0Z"/><path d="M7 10h8M7 14h5"/></svg></span><div class="room-heading"><div class="room-title-wrap"><div class="room-title-line"><h1 id="roomName">公共大厅</h1><button id="renameMobile" class="anonymous-tag" type="button" aria-label="匿名身份，修改昵称">匿名</button></div><div class="room-subtitle"><button id="count" type="button" aria-expanded="false" aria-controls="members">0 人在线</button><button id="roomCode" class="room-code" type="button" hidden title="复制房号"></button><span id="connection" class="connection connecting" role="status" aria-live="polite">正在连接…</span></div></div></div>
         <div class="top-actions"><button id="audioCall" class="icon-button" type="button" aria-label="发起语音通话" title="语音通话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-2 2a14 14 0 0 1-7-7l2-2-2-5Z"/></svg></button><button id="videoCall" class="icon-button" type="button" aria-label="发起视频通话" title="视频通话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="12" height="14" rx="3"/><path d="m15 10 6-4v12l-6-4"/></svg></button><button id="moreToggle" class="icon-button" type="button" aria-label="更多房间操作" aria-expanded="false" aria-controls="roomMore"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button></div>
-        <div id="roomMore" class="popover room-more" hidden><button id="share" type="button">复制房间链接</button><button id="createRoomMore" type="button">创建私人房间</button><button id="joinRoomMore" type="button">通过房号加入</button><button id="renameMore" type="button">修改昵称</button></div>
+        <div id="roomMore" class="popover room-more" hidden><button id="liveScreenMenu" type="button">屏幕共享</button><button id="liveFileMenu" type="button">大文件直传</button><button id="share" type="button">复制房间链接</button><button id="createRoomMore" type="button">创建私人房间</button><button id="joinRoomMore" type="button">通过房号加入</button><button id="renameMore" type="button">修改昵称</button></div>
         <section class="memberbar" aria-label="在线成员"><div id="members" class="members-list"></div></section>
       </header>
       <div id="notice" role="status" aria-live="polite"></div>
@@ -71,5 +71,22 @@
   <dialog id="lightbox" class="lightbox-dialog"><button id="closeLightbox" class="icon-button lightbox-close" type="button" aria-label="关闭图片预览">×</button><img id="fullImage" alt="放大的聊天图片" hidden><video id="fullVideo" controls playsinline hidden></video></dialog>
   <div id="messageMenu" class="message-menu popover" role="menu" aria-label="消息操作" hidden><button id="copyMessage" role="menuitem" type="button">复制</button><button id="replyMessage" role="menuitem" type="button">回复</button><button id="deleteMessage" role="menuitem" type="button">删除</button></div>
   <dialog id="deleteDialog" class="modal-dialog"><h2>删除这条消息？</h2><p>删除后，房间里的所有人都将无法再查看这条消息。</p><div class="dialog-actions"><button id="cancelDelete" type="button">取消</button><button id="confirmDelete" type="button" class="primary-action">删除消息</button></div></dialog>
+  <dialog id="liveDialog" class="modal-dialog live-dialog" aria-labelledby="liveTitle">
+    <h2 id="liveTitle">实时协作</h2>
+    <div id="liveSetup">
+      <label>连接对象<select id="livePeer"></select></label>
+      <label>连接方式<select id="liveMode"><option value="direct">P2P 直连（可走同一 Wi-Fi）</option><option id="liveRelayOption" value="relay" disabled>服务器中继（仅已启用的私人房间）</option></select></label>
+      <label id="liveFileLabel">选择任意类型文件<input id="liveFile" type="file"></label>
+      <button id="liveStart" class="primary-action" type="button">发出邀请</button>
+    </div>
+    <p id="liveStatus" role="status"></p>
+    <video id="liveVideo" autoplay playsinline controls hidden></video>
+    <div class="dialog-actions">
+      <button id="liveAccept" class="primary-action" type="button" hidden>接受邀请</button>
+      <button id="liveCapture" class="primary-action" type="button" hidden>选择共享屏幕</button>
+      <button id="liveSave" class="primary-action" type="button" hidden>选择保存位置</button>
+      <button id="liveCancel" class="secondary" type="button">关闭</button>
+    </div>
+  </dialog>
 </body>
 </html>

@@ -1,17 +1,18 @@
 import {Env,Session,LIMITS,Fault,need,id,now,text,cid,json,body,roomAuth,rate,publicMessage,mediaKind} from './shared';
 import {uploadURL} from './index';
 import {CallService} from './sfu';
+import {readLive,liveRelayReady} from './live';
 export class ChatRoom {
  private queue:Promise<any>=Promise.resolve();private calls:CallService;
  constructor(private state:DurableObjectState,private env:Env){this.calls=new CallService(state,env,(v)=>this.broadcast(v))}
  private ordered<T>(fn:()=>Promise<T>):Promise<T>{const p=this.queue.then(fn,fn);this.queue=p.catch(()=>{});return p}
  private broadcast(v:any){for(const ws of this.state.getWebSockets()){try{const a=ws.deserializeAttachment() as any;if(a.until<=now()){ws.close(4003,'授权已过期');continue}if(v.type==='message')ws.send(JSON.stringify({...v,message:publicMessage(v.message,a.sid)}));else ws.send(JSON.stringify(v))}catch{}}}
- private presence(){const people=new Map<string,any>();for(const ws of this.state.getWebSockets()){const a=ws.deserializeAttachment() as any;if(a.until<=now()){ws.close(4003,'授权已过期');continue}people.set(a.sid,{id:a.sid,nickname:a.nickname})}this.broadcast({type:'presence',members:[...people.values()],count:people.size})}
+ private presence(){const people=new Map<string,any>(),livePeers=[];for(const ws of this.state.getWebSockets()){const a=ws.deserializeAttachment() as any;if(a.until<=now()){ws.close(4003,'授权已过期');continue}people.set(a.sid,{id:a.sid,nickname:a.nickname});if(a.peer&&ws.readyState===1)livePeers.push({peer:a.peer,id:a.sid,nickname:a.nickname})}this.broadcast({type:'presence',members:[...people.values()],count:people.size,livePeers})}
  async fetch(req:Request):Promise<Response>{return this.ordered(async()=>{try{
  const s=JSON.parse(req.headers.get('x-chat-session')||'null') as Session;const rid=req.headers.get('x-chat-room')!;need(s&&s.expires>now(),401);const r=await roomAuth(this.env,rid,s);const url=new URL(req.url);const [,op,arg]=url.pathname.match(/\/r\/[^/]+\/([^/]+)(?:\/([^/]+))?$/)!;
  if(op==='state'&&req.method==='GET')return json({room:{id:r.id,name:r.name,kind:r.kind},call:await this.calls.snapshot(s)});
  if(op==='ws'&&req.headers.get('upgrade')?.toLowerCase()==='websocket'){
-   need(this.state.getWebSockets().length<200,429,'房间连接数已达上限');await rate(this.env,'ws:'+s.id,30);const pair=new WebSocketPair();this.state.acceptWebSocket(pair[1]);const grant=r.kind==='private'?await this.env.DB.prepare('SELECT expires FROM room_sessions WHERE room_id=? AND session_id=?').bind(rid,s.id).first<any>():null;pair[1].serializeAttachment({sid:s.id,nickname:s.nickname,rid,until:Math.min(s.expires,grant?.expires||s.expires)});pair[1].send(JSON.stringify({type:'ready'}));this.presence();return new Response(null,{status:101,webSocket:pair[0]})
+   need(this.state.getWebSockets().length<200,429,'房间连接数已达上限');await rate(this.env,'ws:'+s.id,30);const pair=new WebSocketPair();this.state.acceptWebSocket(pair[1]);const grant=r.kind==='private'?await this.env.DB.prepare('SELECT expires FROM room_sessions WHERE room_id=? AND session_id=?').bind(rid,s.id).first<any>():null;const peer=id(),until=Math.min(s.expires,grant?.expires||s.expires);pair[1].serializeAttachment({sid:s.id,nickname:s.nickname,rid,peer,until});pair[1].send(JSON.stringify({type:'ready',livePeer:peer,liveLease:until-now(),liveRelay:r.kind==='private'&&this.env.LIVE_RELAY_ENABLED==='true'&&liveRelayReady(this.env)}));this.presence();return new Response(null,{status:101,webSocket:pair[0]})
  }
  if(op==='history'&&req.method==='GET'){
    const cursor=url.searchParams.get('before');let values:any[]=[rid],clause='';if(cursor){let c:any;try{c=JSON.parse(atob(cursor))}catch{throw new Fault(400,'分页游标无效')}need(Array.isArray(c)&&Number.isSafeInteger(c[0])&&typeof c[1]==='string',400);clause=' AND (created<? OR (created=? AND id<?))';values.push(c[0],c[0],c[1])}
@@ -45,7 +46,20 @@ export class ChatRoom {
  if(op.startsWith('call-'))return await this.calls.handle(op,req,s,rid);
  throw new Fault(404,'接口不存在');
  }catch(e){return json({error:e instanceof Fault?e.message:'房间服务暂时不可用',...(this.env.SFU_DIAGNOSTICS==='true'&&e instanceof Fault&&e.details?{diagnostics:e.details}:{})},e instanceof Fault?e.status:500)}})}
- async webSocketMessage(ws:WebSocket,message:string|ArrayBuffer){try{need(typeof message==='string'&&message.length<200,400);const a=ws.deserializeAttachment() as any;const s=await this.env.DB.prepare('SELECT id,nickname,expires FROM anonymous_sessions WHERE id=? AND expires>?').bind(a.sid,now()).first<Session>();need(s,401);await roomAuth(this.env,a.rid,s);await rate(this.env,'ping:'+s.id,12);if(message==='ping')ws.send(JSON.stringify({type:'pong'}));else need(false,400)}catch{ws.close(4003,'授权过期或消息无效')}}
+ async webSocketMessage(ws:WebSocket,message:string|ArrayBuffer){try{need(typeof message==='string'&&message.length<=32768,400);const a=ws.deserializeAttachment() as any;need(a.until>now(),403);if(message!=='ping'){this.liveSignal(ws,a,message);return} const s=await this.env.DB.prepare('SELECT id,nickname,expires FROM anonymous_sessions WHERE id=? AND expires>?').bind(a.sid,now()).first<Session>();need(s,401);await roomAuth(this.env,a.rid,s);await rate(this.env,'ping:'+s.id,12);if(message==='ping')ws.send(JSON.stringify({type:'pong'}));else need(false,400)}catch{ws.close(4003,'授权过期或消息无效')}}
+ private liveSignal(ws:WebSocket,a:any,raw:string){
+   if(!a.peer)return;
+   const t=now(),bucket=a.live;
+   if(bucket&&bucket.start>t-60_000&&bucket.n>=60)return;
+   a.live=bucket&&bucket.start>t-60_000?{start:bucket.start,n:bucket.n+1}:{start:t,n:1};
+   ws.serializeAttachment(a);
+   let signal;try{signal=readLive(raw)}catch{return}
+   if(signal.to===a.peer)return;
+   for(const target of this.state.getWebSockets()){
+     const b=target.deserializeAttachment() as any;
+     if(b?.peer===signal.to&&b.sid!==a.sid&&b.until>t&&target.readyState===1){try{target.send(JSON.stringify({...signal.data,from:a.peer}))}catch{}return}
+   }
+ }
  async webSocketClose(ws:WebSocket){try{ws.close()}catch{}this.presence()}
  async webSocketError(ws:WebSocket){try{ws.close()}catch{}this.presence()}
  async alarm(){await this.ordered(()=>this.calls.alarm())}

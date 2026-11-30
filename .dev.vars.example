@@ -12,3 +12,8 @@ SFU_APP_SECRET=
 # Optional, recommended for restrictive networks
 TURN_KEY_ID=
 TURN_API_TOKEN=
+# Live tools: relay defaults off; enable only on a reviewed deployment.
+# LIVE_RELAY_ENABLED=true # private rooms only
+# Optional self-hosted coturn: either set both values here or use TURN_KEY_ID / TURN_API_TOKEN above.
+# LIVE_TURN_URL=turns:turn.example.net:5349?transport=tcp
+# LIVE_TURN_SECRET=
