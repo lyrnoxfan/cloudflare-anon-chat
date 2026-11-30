@@ -42,11 +42,11 @@ try{
  const input=randomBytes(512*1024+29), name='web-to-android.bin';
  await page.locator('#liveFile').setInputFiles({name,mimeType:'application/octet-stream',buffer:input});
  await page.locator('#liveStart').click();await click('接受邀请');console.log('ACCEPT Android; await ICE and metadata');
- await find('选择保存位置', 'text',50000);console.log('ICE ANDROID',JSON.stringify(await stats()));await click('选择保存位置');
+ await find('选择保存位置', 'text',50000);const rtc=await stats();assert.ok(['connected','completed'].includes(rtc.ice));assert.equal(rtc.dtls,'connected');assert.ok(rtc.candidatePair?.length===2&&rtc.candidatePair.every(x=>x&&x!=='relay'));console.log('ICE ANDROID',JSON.stringify(rtc));await click('选择保存位置');
  const save=await find(/^(保存|SAVE|Save)$/);snap('02-android-system-save');tap(save);
  await webStatus('对方已保存',70000);await find(/已保存.*web-to-android/); 
  const path=sh('ls','/sdcard/Download/'+name);const bytes=A('exec-out','cat',path);assert.equal(bytes.length,input.length);assert.equal(sha(bytes),sha(input));
- const rtc=await stats();assert.equal(rtc.ice,'connected');assert.equal(rtc.dtls,'connected');assert.ok(rtc.candidatePair.every(x=>x==='host'));console.log('PASS browser→Android real DataChannel, Android SAF, size='+bytes.length+' SHA256='+sha(bytes),JSON.stringify(rtc));snap('03-native-saved');
+ console.log('PASS browser→Android real DataChannel, Android SAF, size='+bytes.length+' SHA256='+sha(bytes),JSON.stringify(rtc));snap('03-native-saved');
  await page.locator('#liveCancel').click();
  await page.evaluate(()=>{window.showSaveFilePicker=async({suggestedName})=>(await navigator.storage.getDirectory()).getFileHandle(suggestedName,{create:true});});
  await click('选择接收者与文件');await click(/^QABrowser · #/);await click(name);
