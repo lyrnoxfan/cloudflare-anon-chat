@@ -15,6 +15,7 @@ function tap(n){const [a,b,c,d]=n.bounds.match(/\d+/g).map(Number);sh('input','t
 async function click(text,attr){tap(await find(text,attr));}
 const type=s=>sh('input','text',s);
 const back=()=>sh('input','keyevent','4');
+const hideIme=()=>{if(/mInputShown=true/.test(sh('dumpsys','input_method')))back();};
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const browser=await chromium.launch({headless:true,args:['--no-sandbox','--no-proxy-server','--disable-features=WebRtcHideLocalIpsWithMdns','--allow-loopback-in-peer-connection']});
 const page=await browser.newPage();
@@ -32,9 +33,9 @@ try{
  A('reverse','tcp:8000','tcp:8000');
  sh('input','keyevent','82');
  sh('am','start','-W','-n',pkg+'/com.lyrnox.qingliao.MainActivity');
- await click('昵称','content-desc');type('QAAndroid');back();await click('进入聊天');await find('消息内容','content-desc');
+ await click('昵称','content-desc');type('QAAndroid');hideIme();await click('进入聊天');await find('消息内容','content-desc');
  await menu('通过房号加入');
- let nodes=ui().filter(x=>x.class==='android.widget.EditText');assert.equal(nodes.length,2);tap(nodes[0]);type(body.id);tap(nodes[1]);type(pw);back();await click('加入房间');
+ let nodes=ui().filter(x=>x.class==='android.widget.EditText');assert.equal(nodes.length,2);snap('00-join-dialog');tap(nodes[0]);type(body.id);nodes=ui().filter(x=>x.class==='android.widget.EditText');assert.equal(nodes.length,2);tap(nodes[1]);type(pw);hideIme();snap('00-join-filled');await click('加入房间');
  await page.waitForFunction(()=>document.querySelector('#count').textContent==='2 人在线',null,{timeout:60000});
  console.log('PASS Android and Chromium joined isolated private Worker room');
  await menu(fileMenu);await find('请选择文件，仅对方在线时可接收');snap('01-native-ready');
