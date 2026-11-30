@@ -4,6 +4,7 @@ import {spawn,execFileSync} from 'node:child_process';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {pbkdf2Sync} from 'node:crypto';
 import {chromium} from 'playwright';
 
 let server,browser,a,b,pa,pb,privateId,persist;
@@ -35,16 +36,18 @@ test('private rooms protect history, websocket, call and media; correct passphra
  const denied=await pb.evaluate(rid=>new Promise(resolve=>{const w=new WebSocket(`ws://localhost:8787/api/r/${rid}/ws`);w.onopen=()=>{w.close();resolve(false)};w.onerror=()=>resolve(true)}),privateId);assert.ok(denied);
  assert.equal((await api(pb,`/api/r/${privateId}/join`,'POST',{password:'wrong-passphrase'})).status,403);assert.equal((await api(pb,`/api/r/${privateId}/join`,'POST',{password:'test-password-123'})).status,200);assert.equal((await api(pb,`/api/r/${privateId}/history`)).status,200);await pb.reload();assert.equal((await api(pb,`/api/r/${privateId}/history`)).status,200);
 });
-test('room number UI accepts short password while denying invalid room and password',async()=>{
+test('room number UI rejects short new passwords and supports legacy short passwords',async()=>{
  const guest=await browser.newContext();const pg=await guest.newPage();try{
   await pg.goto(base);await pg.locator('#nickname').fill('房号访客');await pg.locator('#entryForm button').click();await pg.locator('#entry').waitFor({state:'hidden'});
-  await pa.locator('#moreToggle').click();await pa.locator('#createRoomMore').click();await pa.locator('#roomInput').fill('短口令房间');await pa.locator('#password').fill('x');await pa.locator('#privateForm button[type=submit]').click();await pa.locator('#roomCode').waitFor({state:'visible'});const number=(await pa.locator('#roomCode').textContent()).replace('房号 ','');assert.match(number,/^[0-9]{10}$/);
+  await pa.locator('#moreToggle').click();await pa.locator('#createRoomMore').click();await pa.locator('#roomInput').fill('短口令房间');await pa.locator('#password').fill('x');await pa.locator('#privateForm button[type=submit]').click();await pa.locator('#privateError').getByText('房间口令至少 8 个字符',{exact:true}).waitFor();assert.equal(await pa.locator('#private').evaluate(e=>e.open),true);await pa.locator('#password').fill('12345678');await pa.locator('#privateForm button[type=submit]').click();await pa.locator('#roomCode').waitFor({state:'visible'});const number=(await pa.locator('#roomCode').textContent()).replace('房号 ','');assert.match(number,/^[0-9]{10}$/);
   await pg.locator('#moreToggle').click();await pg.locator('#joinRoomMore').click();await pg.locator('#joinRoomCode').fill('0000000000');await pg.locator('#joinRoomPassword').fill('x');await pg.locator('#joinRoomForm button[type=submit]').click();await pg.getByText('房间不存在',{exact:true}).waitFor();
   await pg.locator('#joinRoomCode').fill(number);await pg.locator('#joinRoomPassword').fill('wrong');await pg.locator('#joinRoomForm button[type=submit]').click();await pg.getByText('房间口令不正确',{exact:true}).waitFor();assert.equal((await api(pg,`/api/r/${number}/history`)).status,403);
-  await pg.locator('#joinRoomPassword').fill('x');await pg.locator('#joinRoomForm button[type=submit]').click();await pg.locator('#joinRoomDialog').waitFor({state:'hidden'});await pg.getByText('短口令房间',{exact:true}).first().waitFor();
+  await pg.locator('#joinRoomPassword').fill('12345678');await pg.locator('#joinRoomForm button[type=submit]').click();await pg.locator('#joinRoomDialog').waitFor({state:'hidden'});await pg.getByText('短口令房间',{exact:true}).first().waitFor();
   const msg='房号测试 '+crypto.randomUUID();await pa.locator('#messageText').fill(msg);await pa.locator('#send').click();await pg.getByText(msg,{exact:true}).waitFor();
   const legacy=crypto.randomUUID();execFileSync(process.execPath,['node_modules/wrangler/bin/wrangler.js','d1','execute','chat','--local','--persist-to',persist,'--command',`INSERT INTO rooms(id,name,kind,password_hash,salt,iterations,created) SELECT '${legacy}',name,kind,password_hash,salt,iterations,created FROM rooms WHERE id='${privateId}'`],{stdio:'pipe'});
   assert.equal((await api(pg,`/api/r/${legacy}/join`,'POST',{password:'wrong'})).status,403);assert.equal((await api(pg,`/api/r/${legacy}/join`,'POST',{password:'test-password-123'})).status,200);assert.equal((await api(pg,`/api/r/${legacy}/state`)).status,200);
+  const legacyShort=crypto.randomUUID(),salt=crypto.randomUUID(),hash=pbkdf2Sync('x',salt,100000,32,'sha256').toString('hex');execFileSync(process.execPath,['node_modules/wrangler/bin/wrangler.js','d1','execute','chat','--local','--persist-to',persist,'--command',`INSERT INTO rooms(id,name,kind,password_hash,salt,iterations,created) VALUES('${legacyShort}','legacy short','private','${hash}','${salt}',100000,${Date.now()})`],{stdio:'pipe'});
+  assert.equal((await api(pg,`/api/r/${legacyShort}/join`,'POST',{password:'y'})).status,403);assert.equal((await api(pg,`/api/r/${legacyShort}/join`,'POST',{password:'x'})).status,200);assert.equal((await api(pg,`/api/r/${legacyShort}/state`)).status,200);
   assert.match(await pa.title(),/轻聊/);
  }finally{await guest.close();await pa.locator('#menuToggle').click();await pa.locator('#lobby').click()}
 });
