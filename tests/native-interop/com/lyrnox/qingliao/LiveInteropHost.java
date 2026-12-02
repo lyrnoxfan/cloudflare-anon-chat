@@ -18,7 +18,7 @@ public final class LiveInteropHost {
  static Object get(Object o,String n)throws Exception{Field f=o.getClass().getDeclaredField(n);f.setAccessible(true);return f.get(o);}
  static void set(Object o,String n,Object v)throws Exception{Field f=o.getClass().getDeclaredField(n);f.setAccessible(true);f.set(o,v);}
  static Object call(Object o,String n,Class<?>[] types,Object... args)throws Exception{Method m=o.getClass().getDeclaredMethod(n,types);m.setAccessible(true);try{return m.invoke(o,args);}catch(InvocationTargetException e){throw new RuntimeException(e.getCause());}}
- static final class Channel extends DataChannel {
+ static class Channel extends DataChannel {
   final JSONArray sent=new JSONArray();boolean failDone;Observer observer;
   Channel(){super(1);}
   @Override public boolean send(Buffer b){byte[] a=new byte[b.data.remaining()];b.data.get(a);String t=new String(a,StandardCharsets.UTF_8);if(!b.binary&&failDone&&t.contains("\"done\""))return false;try{sent.put(new JSONObject().put("binary",b.binary).put("data",Base64.getEncoder().encodeToString(a)));return true;}catch(Exception e){throw new RuntimeException(e);}}

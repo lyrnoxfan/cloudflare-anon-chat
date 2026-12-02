@@ -8,3 +8,6 @@ CP="$LIVE_INTEROP_DEPS/android-all.jar:$LIVE_INTEROP_DEPS/webrtc.jar:$LIVE_INTER
 # Compile current Activity source; supporting app classes come from the existing QA build.
 javac -cp "$CP" -d "$classes" android/app/src/main/java/com/lyrnox/qingliao/LiveFileActivity.java $(find tests/native-interop -name '*.java')
 LIVE_INTEROP_CP="$classes:$CP" node --test tests/live-interop.test.mjs
+
+# Bounded-heap, multi-GiB synthetic stream through actual Android methods.
+java -Xmx64m -cp "$classes:$CP" com.lyrnox.qingliao.LiveStreamHostCheck
