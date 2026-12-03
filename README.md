@@ -1,314 +1,108 @@
-<div align="center">
+# 轻聊 Qingliao
 
-# 轻聊 · Qingliao
+免注册的匿名聊天室：输入昵称即可进入公共大厅，也可以凭口令加入私人房间。仓库包含 Cloudflare Worker、移动端优先的网页和原生 Android 客户端。
 
-**登录即用的匿名聊天室 —— 文字、图片、语音、文件与实时音视频，全部跑在 Cloudflare 边缘。**
+> 匿名不等于端到端加密：服务端处理并保存聊天内容和媒体。昵称可以重复，不能用昵称确认对方身份。
 
-[![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)](#-客户端)
-[![Realtime SFU](https://img.shields.io/badge/WebRTC-Realtime%20SFU-0EA5E9)](https://developers.cloudflare.com/realtime/)
-[![Status](https://img.shields.io/badge/status-active-success)](#-状态与限制)
-[![License](https://img.shields.io/badge/license-Proprietary-lightgrey)](#-许可)
+## 功能与边界
 
-<img src="docs/screenshots/chat-light.png" width="300" alt="轻聊 · 聊天界面">
-<img src="docs/screenshots/chat-dark.png" width="300" alt="轻聊 · 深色模式">
+- 房间与聊天：公共大厅、口令保护的私人房间、在线成员、WebSocket 消息和分页历史；支持文字、图片、录音、视频和文件。
+- 音视频：通过 Cloudflare Realtime SFU 的通话代码路径；实际使用需要配置 SFU，并按网络及设备条件验证。
+- 屏幕共享和大文件直传：同房间在线用户先确认邀请，再通过 WebRTC 传输。Android 屏幕共享为发送画面，网页可接收；屏幕共享不包含远程控制。大文件独立于聊天附件，不进入聊天历史或 R2；断开后不支持断点续传。浏览器与 Android 的操作、支持条件和中继配置见 [实时协作说明](docs/LIVE-TOOLS.md)。
+- Android：原生 Java 与 JNI/C++ 客户端，不是 WebView 壳；源码见 [`android/`](android/) 。与网页使用各自的匿名会话。
 
-</div>
-
----
-
-## 目录
-
-- [简介](#-简介)
-- [功能特性](#-功能特性)
-- [界面预览](#-界面预览)
-- [架构](#-架构)
-- [技术栈](#-技术栈)
-- [快速开始](#-快速开始)
-- [部署到 Cloudflare](#-部署到-cloudflare)
-- [配置项](#-配置项)
-- [安全与隐私](#-安全与隐私)
-- [Android 客户端](#-客户端)
-- [目录结构](#-目录结构)
-- [文档](#-文档)
-- [状态与限制](#-状态与限制)
-- [Roadmap](#-roadmap)
-- [贡献](#-贡献)
-- [许可](#-许可)
-
----
-
-## 简介
-
-**轻聊（Qingliao）** 是一个免注册的匿名聊天室。打开网页即可进入公共大厅或凭口令进入私人房间，进行文字、图片、语音、视频、文件消息与实时音视频通话。
-
-它是一套完整的全栈产品，而非静态演示：
-
-- **服务端**是一个部署在 Cloudflare 边缘的 TypeScript Worker，页面与 API 同源；
-- **实时链路**由 Durable Object（房间顺序写入 + WebSocket Hibernation）承担；
-- **数据**落在 D1（房间 / 消息 / 匿名会话 / 通话记录）、**私有** R2（媒体）与 **Cloudflare Realtime SFU**（音视频转发）；
-- **客户端**既有优先移动端的 Web 前端，也有一个原生 Android 客户端（非 WebView 套壳）。
-
-> 演示站点：<https://chat.lyrnox.com>（隔离测试 Worker，可能重置）
-
----
-
-## ✨ 功能特性
-
-**聊天与房间**
-- 免注册匿名进入；昵称可重名，用会话短码区分
-- 公共大厅 + 私人房间（口令进入，PBKDF2-SHA256 + 每房随机盐）
-- 房间号可直接分享复制，旧链接 / UUID 房号保持兼容
-- WebSocket 实时收发、在线成员、未读提示、历史消息游标分页
-- 消息分组、日期分隔、引用回复、复制与撤回（删除自己的消息）
-
-**富媒体**
-- 文本（4000 字）、图片、语音录制、视频、普通文件
-- 分类型大小限制；上传授权 → 确认 → 私有 R2 存储 → 短票据授权下载
-- 图片灯箱预览、视频内联 / 全屏播放、音频进度播放
-
-**实时音视频**
-- 基于 Cloudflare Realtime SFU / WebRTC 的语音与视频通话
-- 一对一呼叫与多人通话，接听 / 拒绝 / 静音 / 关闭摄像头 / 切换镜头 / 音频路由
-- 移动端优化：**通话控制条（含挂断）常驻可见**，支持**一键全屏看人**
-
-**网页实时协作**
-- 一对一屏幕共享及独立于聊天附件的大文件直传，可选择 P2P 或已配置的 TURN 中继
-- 大文件流式写盘，不进入聊天历史或 R2；浏览器支持、隐私边界和中继配置见[实时协作说明](docs/LIVE-TOOLS.md)
-
-**界面**
-- 微信 / 聊记风格：暖米色底、绿色发出气泡、白底描边收到气泡、彩色头像
-- 自动深色模式；现代无障碍语义与键盘操作
-
-**安全**
-- 列级参数化 SQL、CSP、CSRF（Origin + `SameSite=Strict`）、HMAC 下载票据
-- 服务端原子限流（Durable Object）、私有 R2、SFU Secret 永不下发
-
----
-
-## 界面预览
-
-| 进入 / 昵称 | 聊天（浅色） | 聊天（深色） |
-|:---:|:---:|:---:|
-| <img src="docs/screenshots/entry.png" width="230"> | <img src="docs/screenshots/chat-light.png" width="230"> | <img src="docs/screenshots/chat-dark.png" width="230"> |
-
-| 通话控制条（挂断常驻） | 通话全屏 |
-|:---:|:---:|
-| <img src="docs/screenshots/call-controls.png" width="300"> | <img src="docs/screenshots/call-fullscreen.png" width="300"> |
-
----
+直传可选 P2P；TURN 中继默认关闭，需要自行配置并显式启用。实际路径、传输能力和费用取决于网络、浏览器、设备和中继服务。传输信令仍需要聊天室在线，不能把局域网直传理解为离线功能。
 
 ## 架构
 
-```mermaid
-flowchart LR
-  subgraph Client[客户端]
-    B[浏览器 Web]
-    A[Android 原生]
-  end
-  B -->|HTTPS / WSS| W[Cloudflare Worker]
-  A -->|HTTPS / WSS| W
-  W --> STATIC[静态资源 Assets]
-  W --> ROOM[ChatRoom Durable Object<br/>顺序写入 · WS 广播]
-  W --> GUARD[Guard Durable Object<br/>原子限流]
-  ROOM --> D1[(D1 数据库)]
-  W --> R2[(R2 私有存储)]
-  ROOM --> SFU[Realtime SFU]
-  SFU <-->|WebRTC 媒体| Client
-```
+| 部件 | 用途 |
+| --- | --- |
+| Workers + Assets | 同源网页和 API、匿名会话、授权及媒体处理 |
+| Durable Objects | 房间实时连接与广播、限流 |
+| D1 | 房间、会话、消息、上传与通话相关数据 |
+| 私有 R2 | 普通聊天媒体；支持配置 S3 预签名直传 |
+| Realtime SFU / WebRTC | 音视频通话；屏幕共享与大文件使用独立 WebRTC 通道 |
 
-| 组件 | 职责 |
-|---|---|
-| **Worker** | 同源提供页面与 API；会话、房间、上传授权、受保护下载、定时清理 |
-| **ChatRoom (DO)** | 单房间权威写入与广播，WebSocket Hibernation，历史 / 成员 / 通话状态 |
-| **Guard (DO)** | 跨请求的原子固定窗口限流（可跨休眠恢复） |
-| **D1** | 房间、消息、匿名会话、上传、通话与限流记录 |
-| **R2** | 私有媒体对象（staging → media，从不对外暴露裸链接） |
-| **Realtime SFU** | 语音 / 视频发布订阅与轨道转发；TURN 可按需配置 |
+应用普通附件的大小上限为图片和语音各 10 MiB、视频 100 MiB、普通文件 50 MiB；文字 4000 字符，房间成员上限 8。具体限制见 [`src/shared.ts`](src/shared.ts)，大文件直传不使用这些普通附件上限。
 
----
+## 本地运行
 
-## 🧱 技术栈
-
-- **运行时**：Cloudflare Workers · Durable Objects（SQLite）· D1 · R2 · Cron Triggers
-- **服务端**：TypeScript，WebCrypto（PBKDF2 / HMAC / SHA-256），`aws4fetch` 签名 R2 直传
-- **前端**：原生 HTML / CSS / JavaScript（无框架），WebSocket、MediaRecorder、WebRTC
-- **实时媒体**：Cloudflare Realtime SFU（发布 / 订阅 / 协商 / 租约）
-- **Android**：原生 Java + JNI/C++ 引擎 + OkHttp + WebRTC SDK（非 WebView）
-
----
-
-## 🚀 快速开始
-
-需要 **Node ≥ 22**、**pnpm 10**（`corepack enable` 后 `corepack prepare pnpm@10.32.1 --activate`）。
+需要 Node.js 22 或更新版本和 pnpm 10.32.1。
 
 ```bash
-# 1) 安装依赖
+corepack enable
+corepack prepare pnpm@10.32.1 --activate
 pnpm install --frozen-lockfile
-
-# 2) 本地环境变量（DEV_LOCAL=true，APP_SECRET 至少 32 位随机）
 cp .dev.vars.example .dev.vars
-#   APP_SECRET 可用：openssl rand -hex 32
-
-# 3) 初始化本地数据库
+# 编辑 .dev.vars，将 APP_SECRET 换成至少 32 字符的随机值
+# 例如用 openssl rand -hex 32 生成；不要提交 .dev.vars
 pnpm db:local
-
-# 4) 启动开发服务器
 pnpm dev
-# 打开 http://localhost:8787 ，另开无痕窗口作为第二个人
 ```
 
-常用脚本：
+打开 `http://localhost:8787`。本地示例设置 `DEV_LOCAL=true`；生产环境应使用 HTTPS，不能启用该开发开关。真实音视频通话还需要 Realtime SFU 的应用配置；本地数据库和存储不能替代真实 Cloudflare 或真机验收。
 
-```bash
-pnpm typecheck     # 类型检查
-pnpm test          # 本地集成 + SFU 契约测试
-pnpm check         # 类型 + 测试 + JS 语法 + 打包预演
-pnpm test:remote   # 双浏览器线上验收（会写入隔离测试 D1）
-```
+## 部署到 Cloudflare
 
----
+以下是新环境的基本步骤，会创建或修改 Cloudflare 资源；先核对目标账号、名称、权限及当前费用。`wrangler.jsonc` 是模板，不能直接使用占位数据库 ID 部署。
 
-## ☁️ 部署到 Cloudflare
+1. 登录 Cloudflare，创建 D1 数据库和私有 R2 bucket：
 
-```bash
-# 一次性初始化（会创建/修改你的 Cloudflare 资源）
-pnpm exec wrangler login
-pnpm exec wrangler d1 create chat
-pnpm exec wrangler r2 bucket create anonymous-chat-media
-# 将返回的 database_id 填入 wrangler.jsonc 的 d1_databases[0]
+   ```bash
+   pnpm exec wrangler login
+   pnpm exec wrangler d1 create chat
+   pnpm exec wrangler r2 bucket create anonymous-chat-media
+   ```
 
-# 应用迁移 + 设置密钥
-pnpm exec wrangler d1 migrations apply chat --remote
-pnpm exec wrangler secret put APP_SECRET
-# 可选：R2 S3 直传凭据 / SFU / TURN
-pnpm exec wrangler secret put SFU_APP_ID
-pnpm exec wrangler secret put SFU_APP_SECRET
+2. 将返回的 D1 `database_id` 填入 `wrangler.jsonc`。如果更换资源名称，同时修改数据库名称、R2 绑定与 `R2_BUCKET`；保留代码所用绑定 `DB`、`MEDIA`、`ROOMS`、`GUARD` 和 `ASSETS`。配置自己的 Worker 名称及自定义域名；确认目标环境和迁移版本。
+3. 应用远程 D1 迁移、设置随机应用密钥，然后按需配置音视频：
 
-# 部署
-pnpm typecheck
-pnpm exec wrangler deploy --dry-run --outdir .build
-pnpm exec wrangler deploy
-```
+   ```bash
+   pnpm db:remote
+   pnpm exec wrangler secret put APP_SECRET
+   # 使用 Realtime SFU 时：
+   pnpm exec wrangler secret put SFU_APP_ID
+   pnpm exec wrangler secret put SFU_APP_SECRET
+   ```
 
-R2 保持私有；如需浏览器直传，按 `r2-cors.example.json` 配置 CORS（用你的真实站点源，不要用 `*`）。自定义域名在 Worker → Settings → Domains & Routes 绑定，并同步更新 CORS。
+4. 先预检，再部署：
 
----
+   ```bash
+   pnpm check
+   pnpm exec wrangler deploy
+   ```
 
-## ⚙️ 配置项
+R2 不应公开访问。如需浏览器经 S3 预签名 URL 直传，设置 `R2_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`，并参考 [`r2-cors.example.json`](r2-cors.example.json) 限定实际站点来源；未提供直传凭据时，代码使用同源 Worker 上传路径。不要将访问密钥、`.dev.vars` 或 SFU 密钥提交仓库。
 
-| 名称 | 类型 | 说明 |
-|---|---|---|
-| `APP_SECRET` | Secret | ≥32 位随机串，用于 HMAC 签名（下载票据等） |
-| `DEV_LOCAL` | Var | 本地开发置 `true`；生产必须为 `false` |
-| `R2_BUCKET` | Var | R2 桶名 |
-| `R2_ACCOUNT_ID` / `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` | Var / Secret | 可选；配置后启用 S3 预签名直传，否则走同源 Worker 流式上传 |
-| `SFU_APP_ID` / `SFU_APP_SECRET` | Secret | Cloudflare Realtime SFU；缺省时音视频接口返回 503，文字不受影响 |
-| `TURN_KEY_ID` / `TURN_API_TOKEN` | Secret | 可选，限制性网络下的 TURN 中继 |
-| `SFU_DIAGNOSTICS` | Var | 置 `true` 时向客户端返回脱敏的 SFU 诊断 |
+Realtime SFU 需要在 Cloudflare 创建对应应用并配置 `SFU_APP_ID`、`SFU_APP_SECRET`。直播工具的 TURN 中继还需要 `LIVE_RELAY_ENABLED=true` 和 Cloudflare TURN 凭据或自管 TURN 地址与密钥，仅对私人房间启用；具体条件及安全配置见 [实时协作说明](docs/LIVE-TOOLS.md)。
 
-各项限额集中在 [`src/shared.ts`](src/shared.ts) 的 `LIMITS`：文本 4000 字符、昵称 32、图片/语音 10 MiB、视频 100 MiB、普通文件 50 MiB、单房 8 人。
+仓库另有 `wrangler.test.jsonc` 和独立部署工作流。该配置指向特定测试资源；复制到其他账号前先替换并核实绑定，不要把测试资源当成通用生产配置。主线部署工作流只在其列出的应用代码或配置路径变更时自动运行，单改根目录 README 不在其触发路径内。
 
----
+## Android 构建
 
-## 🔐 安全与隐私
-
-- **会话**：服务端随机 token，数据库仅存 SHA-256；`HttpOnly`、生产 `Secure`、`SameSite=Strict`、7 天过期。
-- **口令**：PBKDF2-SHA256、每房随机盐、常量时间比较；创建口令 ≥ 8 位；按 IP / 会话限速尝试。
-- **CSRF / 同源**：非 GET 请求校验 `Origin`，配合 `SameSite=Strict`。
-- **下载**：绑定会话/房间/消息的 HMAC 短票据（60s），强制 `attachment` + `nosniff`，不给客户端裸 R2 链接。
-- **上传**：先按申报大小/类型授权，确认时再校验实际 R2 对象大小与类型，最终写入不可覆盖的 key。
-- **限流**：Durable Object 原子固定窗口；会话/消息/上传/通话/口令尝试均限速。
-- **响应头**：CSP、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Permissions-Policy`。
-- **隐私**：无 E2EE，服务端会处理并保存聊天记录与通话元数据（不保存通话媒体）。详见 [安全说明](#-状态与限制)。
-
-> 发现安全问题请勿公开提交 Issue，见 [SECURITY.md](SECURITY.md)。
-
----
-
-## 📱 客户端
-
-**Android**：原生客户端，直连本仓库的 Cloudflare 服务（非 WebView 套壳），UI 与网页同为微信 / 聊记风格。
-
-- 最新正式版（release 签名）：见 **[GitHub Releases](https://github.com/lyrnoxfan/cloudflare-anon-chat/releases)**
-- 源码：[`android/`](android/)，构建需 JDK 17、Android SDK 35、NDK 27.2、CMake 3.22
-- CI 通过 `.github/workflows/qingliao-android-sign-polish.yml` 构建并用发布证书签名
+当前 `android/app/build.gradle` 的版本为 0.3.4，最低 Android 8.0（API 26）；包含 `arm64-v8a` 和 `x86_64`，不包含 32 位 ABI。构建需要 JDK 17、Android SDK 35、NDK 27.2.12479018 和 CMake 3.22.1：
 
 ```bash
 cd android
-./gradlew assembleDebug   # 本地调试包
+./gradlew assembleDebug
 ```
 
----
+签名发布构建由 `.github/workflows/qingliao-android-sign-polish.yml` 使用仓库配置的签名密钥完成，并上传 Actions 产物；工作流通过不等于 APK 已发布到 GitHub Release，也不等于真机验收。详细构建和历史验收参考 [Android 文档](android/README.md)、[对照说明](android/G29-PARITY.md)；其中版本描述可能是历史版本，以当前构建配置为准。
 
-## 📂 目录结构
+## 测试
 
-```
-src/            Worker：路由/会话/房间/上传签名/下载/清理/Guard
-  index.ts      HTTP 入口与资源、上传授权、受保护下载
-  room.ts       ChatRoom Durable Object：顺序写入、历史、WS 广播
-  sfu.ts        Realtime SFU 适配：参会授权、轨道、租约与清理
-  shared.ts     限额、校验、口令哈希、HMAC、DB 授权
-public/         原生 HTML/CSS/JS 前端（聊天、通话、表情）
-migrations/     D1 schema 与固定公共大厅
-android/        原生 Android 客户端（Java + JNI/C++ + WebRTC）
-docs/           验收、部署状态、审查记录与截图
-tests/          可复现集成 / SFU 契约 / 远程测试
-wrangler.jsonc            生产配置
-wrangler.test.jsonc       隔离测试 Worker 配置
+```bash
+pnpm typecheck       # TypeScript 检查
+pnpm test            # 本地集成与 SFU 契约测试
+pnpm check           # 类型、测试、网页语法及 Wrangler 打包预检
+pnpm test:live       # 实时协作用例；部分环境依赖见下方文档
 ```
 
----
+`pnpm test:remote` 面向隔离测试服务，会产生真实测试写入，不应直接指向生产环境。中继与跨机测试的依赖及边界见 [中继测试](docs/STREAM_RELAY_TESTING.md)。自动化、模拟器和隔离 Worker 的通过结果不等同于 Android 真机、真实 SFU、同 Wi-Fi 实体设备或公网 TURN 已验收；相关环境需要单独验证。
 
-## 📝 文档
+## 安全、费用与更多文档
 
-| 文档 | 内容 |
-|---|---|
-| [docs/DEPLOYMENT_STATUS.md](docs/DEPLOYMENT_STATUS.md) | 部署状态与验收记录 |
-| [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) | 验收清单 |
-| [docs/SOURCES.md](docs/SOURCES.md) | 官方 API / 价格依据与检索日期 |
-| [docs/REVIEW-2026-11-28.md](docs/REVIEW-2026-11-28.md) | 安全审查与改动记录 |
-| [android/README.md](android/README.md) | Android 客户端架构与构建 |
-| [SECURITY.md](SECURITY.md) · [CONTRIBUTING.md](CONTRIBUTING.md) | 安全策略 · 贡献指南 |
-
----
-
-## 📊 状态与限制
-
-本项目在本地模拟器（Wrangler/D1/R2/DO + Chromium 双会话）与隔离测试 Worker 上通过了真实收发、幂等、私人房间隔离、上传/下载、XSS 防护与策略校验。
-
-以下仍以文档为准、尚需真机或生产环境验证，请不要把“本地/模拟通过”当作真机验收：
-
-- 真机与弱网、TURN-only 网络下的音视频质量与音频路由
-- 完整跨设备视觉对齐、多人通话的长时间稳定性
-- 生产环境的 WAF / Turnstile、预算告警与滥用处置
-
-详细的未验收项见 [docs/DEPLOYMENT_STATUS.md](docs/DEPLOYMENT_STATUS.md)。无 E2EE；媒体不做病毒扫描；文本与已确认媒体默认无自动 TTL。
-
----
-
-## 🗺 Roadmap
-
-- [x] 免注册匿名大厅 + 私人房间（口令）
-- [x] 文字 / 图片 / 语音 / 视频 / 文件消息
-- [x] 实时音视频通话（SFU）与移动端全屏 / 挂断常驻
-- [x] 微信 / 聊记风格主题 + 深色模式
-- [x] 原生 Android 客户端与 CI 签名发布
-- [ ] 消息按“同人同天 5 分钟”合并、组尾时间/头像（进行中）
-- [ ] 真机弱网与多人通话长时间稳定性验收
-- [ ] WAF / Turnstile 与运营级滥用治理
-
----
-
-## 🤝 贡献
-
-欢迎 Issue 与 Pull Request。提交前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)，并确保 `pnpm check` 通过；涉及安全的改动请先在私下渠道沟通（见 [SECURITY.md](SECURITY.md)）。
-
----
-
-## 📄 许可
-
-本项目为**专有软件（Proprietary）**，版权归作者所有，未经授权不得复制、分发或商用。详见 [LICENSE](LICENSE)。
-
-<div align="center"><sub>轻聊 · Qingliao — 让每一次匿名对话都轻快、干净、可靠。</sub></div>
+- 服务端校验私人房间口令和访问授权，限制接口频率；媒体访问需要授权。通话媒体与文件直传的转发服务仍可能处理连接元数据，不能把不写入聊天记录等同于所有服务都不留数据。
+- Cloudflare Workers、Durable Objects、D1、R2、Realtime SFU 和 TURN 的用量可能产生费用，尤其是媒体及中继流量；部署前核对 [Cloudflare 定价](https://www.cloudflare.com/plans/developer-platform/) 和相应产品的最新配额。
+- [验收清单](docs/ACCEPTANCE.md) · [部署状态](docs/DEPLOYMENT_STATUS.md) · [安全说明](SECURITY.md) · [贡献指南](CONTRIBUTING.md)
+- 许可条款见 [LICENSE](LICENSE)。
