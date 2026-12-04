@@ -24,3 +24,17 @@
 9. 长历史游标滚动、断线漏消息补齐、并发重试、跨服务失败后重试、删除期间下载及垃圾清理。
 
 目前无Cloudflare账号部署凭证、SFU App Secret、R2 S3 token和多台真实设备，以上不得用本地模拟结果替代。
+
+## 消息搜索与输入中提示（2026-12-04 新增）
+- 已做：`tests/search.test.mjs` 覆盖 LIKE 通配符转义、片段截断与代理对安全；`pnpm typecheck`、`node --check public/app.js`、`wrangler deploy --dry-run` 通过。
+- 已做（本机 Chromium + stub API/WebSocket，不连真实 Worker）：输入中提示显示与对端消息到达后清除、客户端实际发送 typing 控制帧、搜索面板打开/关键词高亮/点击结果跳转高亮/空结果状态，390px 与 360px 无横向溢出。
+- 待跑（需要可用的本地 workerd）：`tests/integration.test.mjs` 中「room search …」「typing indicator …」两项；覆盖搜索命中/通配符不放大、空关键词 400、私房未授权 403、删除后不再命中，以及输入提示广播与消息到达后清除。
+- 待真机目测：iOS Safari / Android 真机上搜索面板观感、软键盘弹起后的布局，以及多人同时输入时的提示文案与自动消失时机。
+
+## 实时链路显示（2026-12-04 新增）
+- 已做：`tests/live-path.test.mjs` 覆盖 transport 选中对、nominated 回退、单一 succeeded 对、relay/srflx/host 判定与统计缺失时不误报；`node --check public/live-path.js` 通过。
+- 待真机/双端：真实屏幕共享或大文件传输后确认面板显示与实际网络一致（同一 Wi-Fi 显示「同一局域网」、TURN 开启时显示「服务器中继」）。
+
+## 直连/中继连接健壮性（2026-12-04）
+- 已做（代码审查 + 语法检查）：中继模式缺 relay 候选时给出明确错误；候选类型与模式不符直接拒绝；ICE 收集超时 7s→15s；失败状态附带 ICE 错误码；连接后 1.5s 再取一次统计，避免首次 `getStats()` 尚无选中对。
+- 未做/未验：真实公网 TURN（Cloudflare Realtime TURN 或公网 coturn）、跨网络两端、两台同 Wi-Fi 实体设备；仓库现有的中继验收只在同一主机的隔离网络命名空间 + 本地 coturn 下运行。

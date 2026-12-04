@@ -119,3 +119,21 @@ body{position:fixed;inset:var(--viewport-top,0px) 0 auto;width:100%;height:var(-
 .live-dialog #liveStatus { overflow-wrap:anywhere; }
 .live-dialog:has(video:not([hidden])) { width:min(880px,94vw); }
 .live-dialog video { display:block; width:100%; max-height:62vh; background:#101010; border-radius:.5rem; }
+
+/* 消息搜索、搜索结果定位与「正在输入」提示 */
+.search-dialog{width:min(520px,calc(100% - 28px))}
+.search-dialog label{margin-top:14px}
+.search-results{display:flex;flex-direction:column;gap:6px;margin-top:16px;max-height:46vh;overflow:auto;overscroll-behavior:contain}
+.search-result{display:block;width:100%;text-align:left;background:var(--other);border:1px solid transparent;border-radius:16px;padding:10px 14px}
+.search-result:hover,.search-result:focus-visible{border-color:var(--line);background:var(--soft)}
+.search-result-meta{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted);min-width:0}
+.search-result-name{font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.search-result-meta time{margin-left:auto;flex:none}
+.search-result-kind{background:var(--mine);color:var(--green);border-radius:99px;padding:1px 8px;flex:none}
+.search-result-text{margin:4px 0 0;font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+.search-result-text mark{background:var(--mine);color:inherit;border-radius:4px;padding:0 2px}
+.search-empty{margin-top:16px;text-align:center;color:var(--muted);font-size:12px}
+.message.is-target .bubble{animation:target-flash 2.4s ease-out}
+@keyframes target-flash{0%,55%{box-shadow:0 0 0 3px var(--green)}100%{box-shadow:0 0 0 0 transparent}}
+.typing{position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);max-width:calc(100% - 40px);padding:3px 12px;border-radius:99px;border:1px solid var(--line);background:var(--surface);box-shadow:0 4px 14px #1b2a1810;font-size:11px;line-height:1.4;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:6;pointer-events:none}body:has(#replyDraft:not([hidden])) .typing{bottom:calc(100% + 58px)}
+@media(max-width:600px){.typing{max-width:calc(100% - 24px)}.search-results{max-height:42vh}}

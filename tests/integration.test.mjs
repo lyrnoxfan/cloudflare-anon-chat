@@ -36,6 +36,39 @@ test('private rooms protect history, websocket, call and media; correct passphra
  const denied=await pb.evaluate(rid=>new Promise(resolve=>{const w=new WebSocket(`ws://localhost:8787/api/r/${rid}/ws`);w.onopen=()=>{w.close();resolve(false)};w.onerror=()=>resolve(true)}),privateId);assert.ok(denied);
  assert.equal((await api(pb,`/api/r/${privateId}/join`,'POST',{password:'wrong-passphrase'})).status,403);assert.equal((await api(pb,`/api/r/${privateId}/join`,'POST',{password:'test-password-123'})).status,200);assert.equal((await api(pb,`/api/r/${privateId}/history`)).status,200);await pb.reload();assert.equal((await api(pb,`/api/r/${privateId}/history`)).status,200);
 });
+test('room search matches text, escapes LIKE wildcards, hides deleted messages and needs room authorization',async()=>{
+ const marker='搜索'+crypto.randomUUID().slice(0,8),percent='100%'+marker;
+ const first=await api(pa,'/api/r/lobby/send','POST',{clientId:crypto.randomUUID(),text:'包含 '+marker+' 的消息'});
+ const wild=await api(pa,'/api/r/lobby/send','POST',{clientId:crypto.randomUUID(),text:percent});
+ assert.equal(first.status,200);assert.equal(wild.status,200);
+ const found=await api(pa,'/api/r/lobby/search?q='+encodeURIComponent(marker));
+ assert.equal(found.status,200);assert.equal(found.body.query,marker);
+ const ids=found.body.results.map(r=>r.id);assert.equal(ids.length,2);assert.deepEqual([...ids].sort(),[first.body.message.id,wild.body.message.id].sort());
+ assert.ok(found.body.results.find(r=>r.id===wild.body.message.id).snippet.includes(percent));
+ // 字面量 "%" 不能退化成匹配所有消息的通配符
+ const literal=await api(pa,'/api/r/lobby/search?q='+encodeURIComponent('100%'+marker));
+ assert.equal(literal.body.results.length,1);assert.equal(literal.body.results[0].id,wild.body.message.id);
+ assert.equal((await api(pa,'/api/r/lobby/search?q='+encodeURIComponent('_'+marker))).body.results.length,0);
+ assert.equal((await api(pa,'/api/r/lobby/search?q=')).status,400);
+ assert.equal((await api(pa,'/api/r/lobby/search?q='+encodeURIComponent(marker)+'&limit=1000')).body.results.length,2);
+ const guest=await browser.newContext();const pg=await guest.newPage();try{
+  await pg.goto(base);await pg.locator('#nickname').fill('搜索访客');await pg.locator('#entryForm button').click();await pg.locator('#entry').waitFor({state:'hidden'});
+  assert.equal((await api(pg,`/api/r/${privateId}/search?q=${encodeURIComponent(marker)}`)).status,403);
+ } finally {await guest.close()}
+ assert.equal((await api(pa,'/api/r/lobby/delete/'+first.body.message.id,'POST',{})).status,200);
+ const after=await api(pa,'/api/r/lobby/search?q='+encodeURIComponent(marker));
+ assert.equal(after.body.results.some(r=>r.id===first.body.message.id),false);
+});
+test('typing indicator is broadcast to other members and cleared by the message',async()=>{
+ await pa.locator('#messageText').fill('a');
+ await pa.waitForTimeout(2300);
+ await pa.locator('#messageText').fill('正在输入验证');
+ await pb.waitForFunction(()=>document.getElementById('typing')?.textContent.includes('正在输入'),null,{timeout:15000});
+ assert.equal(await pb.locator('#typing').evaluate(e=>e.hidden),false);
+ await pa.locator('#send').click();
+ await pb.waitForFunction(()=>document.getElementById('typing')?.hidden===true);
+ assert.equal((await api(pb,'/api/r/lobby/history')).body.messages.some(m=>m.text==='正在输入验证'),true);
+});
 test('room number UI rejects short new passwords and supports legacy short passwords',async()=>{
  const guest=await browser.newContext();const pg=await guest.newPage();try{
   await pg.goto(base);await pg.locator('#nickname').fill('房号访客');await pg.locator('#entryForm button').click();await pg.locator('#entry').waitFor({state:'hidden'});

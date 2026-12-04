@@ -1,4 +1,5 @@
 import {Env,Session,LIMITS,Fault,need,id,now,text,cid,json,body,roomAuth,rate,publicMessage,mediaKind} from './shared';
+import {SEARCH_MAX_QUERY,SEARCH_RESULTS,searchPattern,snippet} from './search';
 import {uploadURL} from './index';
 import {CallService} from './sfu';
 import {readLive,liveRelayReady} from './live';
@@ -17,6 +18,12 @@ export class ChatRoom {
  if(op==='history'&&req.method==='GET'){
    const cursor=url.searchParams.get('before');let values:any[]=[rid],clause='';if(cursor){let c:any;try{c=JSON.parse(atob(cursor))}catch{throw new Fault(400,'分页游标无效')}need(Array.isArray(c)&&Number.isSafeInteger(c[0])&&typeof c[1]==='string',400);clause=' AND (created<? OR (created=? AND id<?))';values.push(c[0],c[0],c[1])}
    const rows=await this.env.DB.prepare(`SELECT * FROM messages WHERE room_id=?${clause} ORDER BY created DESC,id DESC LIMIT 51`).bind(...values).all<any>();const page=rows.results.slice(0,50);const last=page.at(-1);return json({messages:page.reverse().map(m=>publicMessage(m,s.id)),next:rows.results.length>50?btoa(JSON.stringify([last.created,last.id])):null})
+ }
+ if(op==='search'&&req.method==='GET'){
+   // 授权由上面的 roomAuth 统一校验：私人房间必须持有未过期的房间授权。
+   await rate(this.env,'search:'+s.id,30);const q=text(url.searchParams.get('q'),SEARCH_MAX_QUERY),pattern=searchPattern(q);
+   const rows=await this.env.DB.prepare("SELECT id,author,nickname,kind,text,filename,created FROM messages WHERE room_id=? AND deleted=0 AND (text LIKE ? ESCAPE '\\' OR filename LIKE ? ESCAPE '\\') ORDER BY created DESC,id DESC LIMIT ?").bind(rid,pattern,pattern,SEARCH_RESULTS).all<any>();
+   return json({query:q,results:rows.results.map(m=>({id:m.id,authorId:m.author,mine:m.author===s.id,nickname:m.nickname,kind:m.kind,created:m.created,filename:m.filename??null,snippet:snippet(m.text||m.filename||'',q)}))})
  }
  if(op==='send'&&req.method==='POST'){
    await rate(this.env,'msg:'+s.id,40);await rate(this.env,'msgip:'+req.headers.get('x-chat-ip'),100);const b=await body(req),client=cid(b.clientId),value=text(b.text,LIMITS.text);need(!await this.env.DB.prepare("SELECT id FROM uploads WHERE room_id=? AND author=? AND client_id=? AND status='pending'").bind(rid,s.id,client).first(),409,'该消息标识已用于上传');
@@ -46,7 +53,26 @@ export class ChatRoom {
  if(op.startsWith('call-'))return await this.calls.handle(op,req,s,rid);
  throw new Fault(404,'接口不存在');
  }catch(e){return json({error:e instanceof Fault?e.message:'房间服务暂时不可用',...(this.env.SFU_DIAGNOSTICS==='true'&&e instanceof Fault&&e.details?{diagnostics:e.details}:{})},e instanceof Fault?e.status:500)}})}
- async webSocketMessage(ws:WebSocket,message:string|ArrayBuffer){try{need(typeof message==='string'&&message.length<=32768,400);const a=ws.deserializeAttachment() as any;need(a.until>now(),403);if(message!=='ping'){this.liveSignal(ws,a,message);return} const s=await this.env.DB.prepare('SELECT id,nickname,expires FROM anonymous_sessions WHERE id=? AND expires>?').bind(a.sid,now()).first<Session>();need(s,401);await roomAuth(this.env,a.rid,s);await rate(this.env,'ping:'+s.id,12);if(message==='ping')ws.send(JSON.stringify({type:'pong'}));else need(false,400)}catch{ws.close(4003,'授权过期或消息无效')}}
+ async webSocketMessage(ws:WebSocket,message:string|ArrayBuffer){try{need(typeof message==='string'&&message.length<=32768,400);const a=ws.deserializeAttachment() as any;need(a.until>now(),403);if(message!=='ping'){if(this.typing(ws,a,message))return;this.liveSignal(ws,a,message);return} const s=await this.env.DB.prepare('SELECT id,nickname,expires FROM anonymous_sessions WHERE id=? AND expires>?').bind(a.sid,now()).first<Session>();need(s,401);await roomAuth(this.env,a.rid,s);await rate(this.env,'ping:'+s.id,12);if(message==='ping')ws.send(JSON.stringify({type:'pong'}));else need(false,400)}catch{ws.close(4003,'授权过期或消息无效')}}
+ private typing(ws:WebSocket,a:any,raw:string){
+   // 只有控制帧 {type:'typing'} 会被这里消费；其他 JSON 仍按实时协作信令校验。
+   if(!raw.startsWith('{'))return false;
+   let v:any;try{v=JSON.parse(raw)}catch{return false}
+   if(v?.type!=='typing')return false;
+   const t=now();
+   // 每条连接最多每 1.5 秒广播一次，避免逐字符输入放大成广播风暴。
+   if(a.typingAt&&t-a.typingAt<1500)return true;
+   a.typingAt=t;ws.serializeAttachment(a);
+   const payload=JSON.stringify({type:'typing',id:a.sid,nickname:a.nickname});
+   for(const target of this.state.getWebSockets()){
+     if(target===ws)continue;
+     const b=target.deserializeAttachment() as any;
+     // 不向同一匿名会话的其他标签页回显“自己正在输入”，也不写入数据库。
+     if(!b||b.sid===a.sid||b.until<=t||target.readyState!==1)continue;
+     try{target.send(payload)}catch{}
+   }
+   return true
+ }
  private liveSignal(ws:WebSocket,a:any,raw:string){
    if(!a.peer)return;
    const t=now(),bucket=a.live;

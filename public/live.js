@@ -1,11 +1,13 @@
 import {identityLabel} from './identity.js';
+import {pickSelectedPair,pathLabel} from './live-path.js';
 const el=id=>document.getElementById(id);
 const CHUNK=16*1024, WINDOW=512*1024;
 function checkSdp(s,sdp){
  const media=[...sdp.matchAll(/^m=(\w+)/gm)].map(m=>m[1]);
  if(media.length!==1||media[0]!== (s.kind==='screen'?'video':'application'))throw Error('收到不符合邀请类型的连接');
  const candidates=[...sdp.matchAll(/^a=candidate:.*? typ (\w+)/gm)].map(m=>m[1]);
- if(s.mode==='relay'&&!candidates.includes('relay')||candidates.some(c=>s.mode==='relay'?c!=='relay':c==='relay'))throw Error('对方的连接方式不符合邀请');
+ if(s.mode==='relay'&&!candidates.includes('relay'))throw Error('中继模式没有可用的 relay 候选：请检查 TURN 配置或改用 P2P 直连');
+ if(candidates.some(c=>s.mode==='relay'?c!=='relay':c==='relay'))throw Error('收到的候选与所选连接方式不符，已拒绝');
 }
 const route=mode=>mode==='relay'?'服务器中继':'P2P 直连';
 const bytes=n=>n.toLocaleString('zh-CN')+' 字节';
@@ -52,14 +54,15 @@ export class LiveTools {
  async capture(s){if(this.active!==s||s.phase!=='capture')return;s.phase='picking';el('liveCapture').hidden=true;const stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:false});if(this.active!==s){stream.getTracks().forEach(t=>t.stop());return}s.stream=stream;stream.getVideoTracks()[0].addEventListener('ended',()=>{if(this.active===s)this.stop('屏幕共享已停止',true)},{once:true});await this.offer(s)}
  async connect(s){if(!window.RTCPeerConnection)throw Error('浏览器不支持实时直连');const iceServers=s.mode==='relay'?(await this.post('live-relay')).iceServers:[{urls:'stun:stun.cloudflare.com:3478'}];if(this.active!==s)return;
   const pc=s.pc=new RTCPeerConnection({iceTransportPolicy:s.mode==='relay'?'relay':'all',iceServers});
-  pc.onconnectionstatechange=()=>{if(this.active!==s)return;const state=pc.connectionState;if(state==='connected'){const recovered=!!s.drop;clearTimeout(s.drop);s.drop=null;if(s.kind==='screen'){clearTimeout(s.timer);this.status((s.direction==='send'?'正在共享屏幕':'正在观看屏幕')+' · '+route(s.mode))}else if(recovered){if(['receiving','sending','finishing'].includes(s.phase))this.progress(s);else if(s.phase==='save')this.status(`${s.name} · ${bytes(s.total)} · ${route(s.mode)}`);else if(s.phase==='meta')this.status('等待对方选择保存位置')}}
-   if(state==='disconnected'&&s.phase!=='completed'){this.status('连接中断，等待恢复…');clearTimeout(s.drop);s.drop=setTimeout(()=>{if(this.active===s)this.stop('连接中断，未完成的接收已取消',true)},8000)}if(state==='failed'||state==='closed')this.stop('连接失败，可手动切换连接方式后重试',true)};
+  pc.onicecandidateerror=e=>{if(this.active===s&&!s.iceError&&e.errorCode)s.iceError='ICE '+e.errorCode+(e.errorText?' '+e.errorText:'')};
+  pc.onconnectionstatechange=()=>{if(this.active!==s)return;const state=pc.connectionState;if(state==='connected'){const recovered=!!s.drop;clearTimeout(s.drop);s.drop=null;this.path(s);setTimeout(()=>{if(this.active===s)this.path(s)},1500);if(s.kind==='screen'){clearTimeout(s.timer);this.status((s.direction==='send'?'正在共享屏幕':'正在观看屏幕')+' · '+this.route(s))}else if(recovered){if(['receiving','sending','finishing'].includes(s.phase))this.progress(s);else if(s.phase==='save')this.status(`${s.name} · ${bytes(s.total)} · ${route(s.mode)}`);else if(s.phase==='meta')this.status('等待对方选择保存位置')}}
+   if(state==='disconnected'&&s.phase!=='completed'){this.status('连接中断，等待恢复…');clearTimeout(s.drop);s.drop=setTimeout(()=>{if(this.active===s)this.stop('连接中断，未完成的接收已取消',true)},8000)}if(state==='failed'||state==='closed')this.stop('连接失败'+(s.iceError?'（'+s.iceError+'）':'')+'，可手动切换连接方式后重试',true)};
   if(s.kind==='file'&&s.direction==='receive')pc.ondatachannel=e=>{if(e.channel.label!=='live-file'||s.dc||e.channel.ordered!==true||e.channel.maxRetransmits!=null||e.channel.maxPacketLifeTime!=null){e.channel.close();return}this.channel(s,e.channel)};
   if(s.kind==='screen'&&s.direction==='receive')pc.ontrack=e=>{if(this.active!==s||e.track.kind!=='video')return;const v=el('liveVideo');if(v.srcObject)return;v.srcObject=new MediaStream([e.track]);v.hidden=false;v.play().catch(()=>{})};
   return pc;
  }
  async offer(s){const pc=await this.connect(s);if(!pc)return;if(s.kind==='file')this.channel(s,pc.createDataChannel('live-file'));else pc.addTransceiver(s.stream.getVideoTracks()[0],{direction:'sendonly'});await pc.setLocalDescription(await pc.createOffer());await this.gather(pc);if(this.active===s){checkSdp(s,pc.localDescription.sdp);s.phase='offered';this.signal(s,'offer',{sdp:pc.localDescription.sdp});this.status('正在连接 · '+route(s.mode))}}
- async gather(pc){if(pc.iceGatheringState==='complete')return;await new Promise(resolve=>{const done=()=>{clearTimeout(timer);pc.removeEventListener('icegatheringstatechange',change);resolve()};const change=()=>{if(pc.iceGatheringState==='complete')done()};const timer=setTimeout(done,7000);pc.addEventListener('icegatheringstatechange',change)})}
+ async gather(pc){if(pc.iceGatheringState==='complete')return;await new Promise(resolve=>{const done=()=>{clearTimeout(timer);pc.removeEventListener('icegatheringstatechange',change);resolve()};const change=()=>{if(pc.iceGatheringState==='complete')done()};const timer=setTimeout(done,15000);pc.addEventListener('icegatheringstatechange',change)})}
  channel(s,dc){s.dc=dc;dc.binaryType='arraybuffer';dc.bufferedAmountLowThreshold=WINDOW/2;
   dc.onopen=()=>{if(this.active!==s)return;if(s.direction==='send'){s.phase='meta';dc.send(JSON.stringify({op:'file',name:s.file.name.slice(0,255),size:s.file.size}));this.status('等待对方选择保存位置')}};
   dc.onbufferedamountlow=()=>this.pump(s).catch(e=>this.fail(e,s));dc.onclose=()=>{if(this.active===s)this.stop('传输连接已结束',true)};
@@ -78,7 +81,9 @@ export class LiveTools {
   throw Error('文件协议或接收状态不符');
  }
  async save(s){if(this.active!==s||s?.phase!=='save')return;s.phase='picking';this.draw();const handle=await window.showSaveFilePicker({suggestedName:s.name});if(this.active!==s)return;const writer=await handle.createWritable();if(this.active!==s){await writer.abort();return}s.writer=writer;s.phase='receiving';clearTimeout(s.timer);s.dc.send(JSON.stringify({op:'ready'}));this.progress(s)}
- progress(s){const at=s.direction==='send'?s.ack:s.offset;this.status(`${s.direction==='send'?'发送':'接收'} ${bytes(at)} / ${bytes(s.total)} · ${route(s.mode)}`);clearTimeout(s.timer);s.timer=setTimeout(()=>{if(this.active===s)this.stop('传输长时间无进展，已取消',true)},90_000)}
+ route(s){return s.path||route(s.mode)}
+ async path(s){try{const pair=pickSelectedPair(await s.pc.getStats());if(this.active!==s)return;const label=pathLabel(pair);if(!label)return;s.path=label;if(s.kind==='screen'&&s.phase!=='picking'){this.status((s.direction==='send'?'正在共享屏幕':'正在观看屏幕')+' · '+label)}else if(s.kind==='file'&&['receiving','sending','finishing'].includes(s.phase)){this.progress(s)}}catch{}}
+ progress(s){const at=s.direction==='send'?s.ack:s.offset;this.status(`${s.direction==='send'?'发送':'接收'} ${bytes(at)} / ${bytes(s.total)} · ${this.route(s)}`);clearTimeout(s.timer);s.timer=setTimeout(()=>{if(this.active===s)this.stop('传输长时间无进展，已取消',true)},90_000)}
  async pump(s){if(this.active!==s||s.phase!=='sending'||s.pumping)return;s.pumping=true;try{
   while(this.active===s&&s.offset<s.total&&s.offset-s.ack<WINDOW&&s.dc.bufferedAmount<WINDOW){const end=Math.min(s.offset+CHUNK,s.total,s.ack+WINDOW),part=await s.file.slice(s.offset,end).arrayBuffer();if(this.active!==s)return;s.dc.send(part);s.offset=end}
   if(this.active===s&&s.offset===s.total){s.phase='finishing';s.dc.send(JSON.stringify({op:'end'}))}
