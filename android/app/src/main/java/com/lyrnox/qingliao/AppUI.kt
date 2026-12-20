@@ -4,39 +4,59 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,15 +68,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -78,20 +104,60 @@ private fun timeText(ts: Long): String {
     return SimpleDateFormat("yyyy/MM/dd", Locale.US).format(d)
 }
 
+private fun clockText(ts: Long): String =
+    if (ts <= 0) "" else SimpleDateFormat("HH:mm", Locale.US).format(Date(ts))
+
+private fun dayKey(ts: Long): String =
+    SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(if (ts <= 0) 0L else ts))
+
+private fun startOfDay(ts: Long): Long {
+    val cal = Calendar.getInstance()
+    cal.timeInMillis = ts
+    cal.set(Calendar.HOUR_OF_DAY, 0); cal.set(Calendar.MINUTE, 0)
+    cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
+    return cal.timeInMillis
+}
+
+private fun dateSeparatorText(ts: Long): String {
+    if (ts <= 0) return ""
+    val day = startOfDay(ts)
+    val today = startOfDay(System.currentTimeMillis())
+    val diffDays = Math.round((today - day).toDouble() / 86400000.0).toInt()
+    if (diffDays == 0) return "今天"
+    if (diffDays == 1) return "昨天"
+    val y = Calendar.getInstance().apply { timeInMillis = ts }.get(Calendar.YEAR)
+    val nowY = Calendar.getInstance().get(Calendar.YEAR)
+    return if (y == nowY) SimpleDateFormat("M月d日", Locale.CHINA).format(Date(ts))
+    else SimpleDateFormat("yyyy年M月d日", Locale.CHINA).format(Date(ts))
+}
+
+private fun copyToClipboard(ctx: Context, label: String, text: String) {
+    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    cm.setPrimaryClip(ClipData.newPlainText(label, text))
+}
+
 @Composable
 fun Avatar(name: String, size: Dp = 44.dp) {
     val initial = name.trim().take(1).uppercase().ifEmpty { "?" }
+    val base = avatarColor(name)
+    val light = lerp(base, Color.White, 0.22f)
     Box(
-        modifier = Modifier.size(size).clip(CircleShape).background(avatarColor(name)),
+        modifier = Modifier.size(size).clip(CircleShape)
+            .background(Brush.linearGradient(listOf(light, base))),
         contentAlignment = Alignment.Center
-    ) { Text(initial, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.38f).sp) }
+    ) {
+        Text(
+            initial, color = Color.White, fontWeight = FontWeight.Bold,
+            fontSize = (size.value * 0.38f).sp
+        )
+    }
 }
 
 @Composable
 fun UnreadBadge(count: Int) {
     Text(
         text = if (count > 99) "99+" else "$count",
-        color = Color.White,
+        color = MaterialTheme.colorScheme.onPrimary,
         fontSize = 11.sp,
         fontWeight = FontWeight.Bold,
         modifier = Modifier.clip(RoundedCornerShape(10.dp))
@@ -101,10 +167,35 @@ fun UnreadBadge(count: Int) {
 }
 
 @Composable
+fun EmptyState(emoji: String, title: String, subtitle: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier.fillMaxSize().padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            Modifier.size(84.dp).clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)),
+            contentAlignment = Alignment.Center
+        ) { Text(emoji, fontSize = 34.sp) }
+        Spacer(Modifier.height(16.dp))
+        Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            subtitle, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center, lineHeight = 19.sp
+        )
+    }
+}
+
+@Composable
 fun QingliaoApp(vm: MainViewModel = viewModel()) {
     val ctx = LocalContext.current
     LaunchedEffect(vm.notice) {
-        vm.notice?.let { android.widget.Toast.makeText(ctx, it, android.widget.Toast.LENGTH_SHORT).show(); vm.clearNotice() }
+        vm.notice?.let {
+            android.widget.Toast.makeText(ctx, it, android.widget.Toast.LENGTH_SHORT).show()
+            vm.clearNotice()
+        }
     }
     if (!vm.signedIn) {
         WelcomeScreen(vm)
@@ -124,54 +215,132 @@ fun WelcomeScreen(vm: MainViewModel) {
     var name by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    Column(
-        modifier = Modifier.fillMaxSize().padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier.fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        colors.primaryContainer.copy(alpha = 0.75f),
+                        colors.background,
+                        colors.background
+                    )
+                )
+            )
+            .systemBarsPadding()
+            .imePadding()
     ) {
-        Box(modifier = Modifier.size(72.dp).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.primary),
-            contentAlignment = Alignment.Center) { Text("聊", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold) }
-        Spacer(Modifier.height(20.dp))
-        Text("轻聊", fontSize = 32.sp, fontWeight = FontWeight.Bold)
-        Text("匿名聊天 · 好友通讯录", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-        Spacer(Modifier.height(28.dp))
-        OutlinedTextField(
-            value = name, onValueChange = { name = it; error = null },
-            label = { Text("昵称") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            isError = error != null, supportingText = error?.let { { Text(it) } }
-        )
-        Spacer(Modifier.height(16.dp))
-        Button(
-            onClick = {
-                val v = name.trim()
-                if (v.isEmpty()) error = "请填写昵称" else if (!busy) {
-                    busy = true
-                    vm.signIn(v) { e -> busy = false; error = e }
+        Column(
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 26.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                shadowElevation = 10.dp,
+                color = Color.Transparent,
+                modifier = Modifier.size(88.dp)
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize()
+                        .background(Brush.linearGradient(listOf(colors.primary, colors.tertiary))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("聊", color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Bold)
                 }
-            },
-            enabled = !busy, modifier = Modifier.fillMaxWidth().height(48.dp)
-        ) { Text(if (busy) "进入中…" else "进入轻聊") }
-        Text("昵称不是账号，可以重名", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp,
-            modifier = Modifier.padding(top = 12.dp))
+            }
+            Spacer(Modifier.height(18.dp))
+            Text("轻聊", fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp, color = colors.onBackground)
+            Spacer(Modifier.height(6.dp))
+            Text("匿名聊天 · 好友通讯录", color = colors.onSurfaceVariant, fontSize = 14.sp, letterSpacing = 0.5.sp)
+            Spacer(Modifier.height(30.dp))
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = colors.surface,
+                tonalElevation = 3.dp,
+                shadowElevation = 4.dp,
+                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(20.dp)) {
+                    Text("先起个昵称", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = name, onValueChange = { name = it; error = null },
+                        label = { Text("昵称") }, placeholder = { Text("例如：小明") }, singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colors.primary,
+                            unfocusedBorderColor = colors.outlineVariant
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                        isError = error != null, supportingText = error?.let { { Text(it) } }
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            val v = name.trim()
+                            if (v.isEmpty()) error = "请填写昵称" else if (!busy) {
+                                busy = true
+                                vm.signIn(v) { e -> busy = false; error = e }
+                            }
+                        },
+                        enabled = !busy,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth().height(52.dp)
+                    ) { Text(if (busy) "进入中…" else "进入轻聊", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+                }
+            }
+            Text(
+                "昵称不是账号，可以重名",
+                color = colors.onSurfaceVariant, fontSize = 12.sp,
+                modifier = Modifier.padding(top = 14.dp)
+            )
+        }
     }
 }
 
 @Composable
 fun HomeScreen(vm: MainViewModel) {
     var dialog by remember { mutableStateOf("") }
+    val colors = MaterialTheme.colorScheme
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = colors.background,
         topBar = { HomeTopBar(vm) { dialog = "plusMenu" } },
         bottomBar = {
             val unread = vm.conversations.sumOf { it.unread }
-            NavigationBar {
-                NavigationBarItem(selected = vm.tab == 0, onClick = { vm.tab = 0 },
-                    icon = { BadgedBox(badge = { if (unread > 0) Badge { Text(if (unread > 99) "99+" else "$unread") } }) { Text("💬") } },
-                    label = { Text("聊天") })
-                NavigationBarItem(selected = vm.tab == 1, onClick = { vm.tab = 1 },
-                    icon = { Text("👥") }, label = { Text("联系人") })
-                NavigationBarItem(selected = vm.tab == 2, onClick = { vm.tab = 2 },
-                    icon = { Text("👤") }, label = { Text("我的") })
+            NavigationBar(containerColor = colors.surface, tonalElevation = 3.dp) {
+                NavigationBarItem(
+                    selected = vm.tab == 0, onClick = { vm.tab = 0 },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = colors.onPrimaryContainer,
+                        indicatorColor = colors.primaryContainer
+                    ),
+                    icon = {
+                        BadgedBox(badge = {
+                            if (unread > 0) Badge(containerColor = colors.error, contentColor = colors.onError) {
+                                Text(if (unread > 99) "99+" else "$unread")
+                            }
+                        }) { Text("💬", fontSize = 18.sp) }
+                    },
+                    label = { Text("聊天") }
+                )
+                NavigationBarItem(
+                    selected = vm.tab == 1, onClick = { vm.tab = 1 },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = colors.onPrimaryContainer,
+                        indicatorColor = colors.primaryContainer
+                    ),
+                    icon = { Text("👥", fontSize = 18.sp) }, label = { Text("联系人") }
+                )
+                NavigationBarItem(
+                    selected = vm.tab == 2, onClick = { vm.tab = 2 },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = colors.onPrimaryContainer,
+                        indicatorColor = colors.primaryContainer
+                    ),
+                    icon = { Text("👤", fontSize = 18.sp) }, label = { Text("我的") }
+                )
             }
         }
     ) { inner ->
@@ -198,23 +367,77 @@ fun HomeScreen(vm: MainViewModel) {
 
 @Composable
 fun HomeTopBar(vm: MainViewModel, onPlus: () -> Unit) {
-    Column(modifier = Modifier.background(MaterialTheme.colorScheme.surface)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Avatar(vm.nickname.ifBlank { "轻聊" }, 38.dp)
-            Spacer(Modifier.width(10.dp))
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .background(colors.surface)
+            .statusBarsPadding()
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Avatar(vm.nickname.ifBlank { "轻聊" }, 40.dp)
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("轻聊", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text(vm.nickname.ifBlank { "未设置昵称" }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("轻聊", fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                Text(
+                    vm.nickname.ifBlank { "未设置昵称" }, fontSize = 12.sp,
+                    color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
             }
-            Text("＋", fontSize = 26.sp, color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.primaryContainer)
-                    .padding(horizontal = 12.dp, vertical = 2.dp).clickable { onPlus() })
+            Surface(
+                onClick = onPlus,
+                shape = CircleShape,
+                color = colors.primaryContainer,
+                contentColor = colors.onPrimaryContainer,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("＋", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                }
+            }
         }
-        OutlinedTextField(
-            value = vm.query, onValueChange = { vm.query = it },
-            placeholder = { Text("搜索会话、好友") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
-        )
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = colors.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("🔍", fontSize = 14.sp)
+                BasicTextField(
+                    value = vm.query,
+                    onValueChange = { vm.query = it },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+                    cursorBrush = SolidColor(colors.primary),
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 11.dp),
+                    decorationBox = { inner ->
+                        Box {
+                            if (vm.query.isEmpty()) {
+                                Text(
+                                    "搜索会话、好友", color = colors.onSurfaceVariant,
+                                    fontSize = 14.sp, modifier = Modifier.padding(vertical = 0.dp)
+                                )
+                            }
+                            inner()
+                        }
+                    }
+                )
+                if (vm.query.isNotEmpty()) {
+                    Text(
+                        "✕", fontSize = 13.sp, color = colors.onSurfaceVariant,
+                        modifier = Modifier.clip(CircleShape).clickable { vm.query = "" }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.55f))
     }
 }
 
@@ -233,28 +456,50 @@ private fun TopPlusButton(onClick: () -> Unit) {
 fun ChatsTab(vm: MainViewModel, onDialog: (String) -> Unit) {
     var filter by remember { mutableStateOf(0) }
     var menuFor by remember { mutableStateOf<Conversation?>(null) }
+    val colors = MaterialTheme.colorScheme
     val q = vm.query.trim().lowercase()
     val list = vm.conversations.filter {
         (filter == 0 || (filter == 1 && it.unread > 0) || (filter == 2 && it.kind == "room")) &&
             (q.isEmpty() || (it.name + " " + it.preview).lowercase().contains(q))
     }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-            FilterChip(selected = filter == 0, onClick = { filter = 0 }, label = { Text("全部") }, modifier = Modifier.padding(end = 6.dp))
-            FilterChip(selected = filter == 1, onClick = { filter = 1 }, label = { Text("未读") }, modifier = Modifier.padding(end = 6.dp))
-            FilterChip(selected = filter == 2, onClick = { filter = 2 }, label = { Text("房间") })
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterChip(
+                selected = filter == 0, onClick = { filter = 0 }, label = { Text("全部") },
+                shape = RoundedCornerShape(12.dp),
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = colors.primaryContainer, selectedLabelColor = colors.onPrimaryContainer),
+                modifier = Modifier.padding(end = 6.dp)
+            )
+            FilterChip(
+                selected = filter == 1, onClick = { filter = 1 }, label = { Text("未读") },
+                shape = RoundedCornerShape(12.dp),
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = colors.primaryContainer, selectedLabelColor = colors.onPrimaryContainer),
+                modifier = Modifier.padding(end = 6.dp)
+            )
+            FilterChip(
+                selected = filter == 2, onClick = { filter = 2 }, label = { Text("房间") },
+                shape = RoundedCornerShape(12.dp),
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = colors.primaryContainer, selectedLabelColor = colors.onPrimaryContainer)
+            )
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { onDialog("createRoom") }) { Text("新建") }
         }
         if (list.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(if (q.isEmpty()) "还没有会话" else "没有找到会话", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            EmptyState(
+                emoji = if (q.isEmpty()) "💬" else "🔍",
+                title = if (q.isEmpty()) "还没有会话" else "没有找到会话",
+                subtitle = if (q.isEmpty()) "在联系人里添加好友，或者新建一个房间开始聊天" else "换个关键词试试"
+            )
         } else {
-            LazyColumn(Modifier.fillMaxSize()) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(vertical = 4.dp)
+            ) {
                 items(list, key = { it.roomId }) { c ->
                     ConversationRow(c, onClick = { vm.openChat(c) }, onLongClick = { menuFor = c })
-                    HorizontalDivider(Modifier.padding(start = 70.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 }
             }
         }
@@ -265,183 +510,659 @@ fun ChatsTab(vm: MainViewModel, onDialog: (String) -> Unit) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ConversationRow(c: Conversation, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
+    val colors = MaterialTheme.colorScheme
+    val bg = if (c.pinned) colors.primaryContainer.copy(alpha = 0.38f) else Color.Transparent
     Row(
-        Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(bg)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Avatar(c.name, 46.dp)
+        Box {
+            Avatar(c.name, 50.dp)
+            if (c.kind == "room" || c.kind == "lobby") {
+                Surface(
+                    shape = CircleShape,
+                    color = colors.primary,
+                    border = BorderStroke(2.dp, colors.surface),
+                    modifier = Modifier.size(20.dp).align(Alignment.BottomEnd)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            if (c.kind == "lobby") "厅" else "房",
+                            color = colors.onPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(c.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(c.preview.ifBlank { if (c.kind == "lobby") "公开大厅 · 所有在线的人" else "暂无消息" },
-                fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (c.pinned) {
+                    Text("📌", fontSize = 11.sp)
+                    Spacer(Modifier.width(3.dp))
+                }
+                Text(
+                    c.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (c.muted) {
+                    Spacer(Modifier.width(4.dp))
+                    Text("🔕", fontSize = 11.sp)
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                c.preview.ifBlank { if (c.kind == "lobby") "公开大厅 · 所有在线的人" else "暂无消息" },
+                fontSize = 13.sp, color = colors.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
         }
+        Spacer(Modifier.width(8.dp))
         Column(horizontalAlignment = Alignment.End) {
-            Text(timeText(c.time), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (c.unread > 0) { Spacer(Modifier.height(3.dp)); UnreadBadge(c.unread) }
+            Text(
+                timeText(c.time), fontSize = 11.sp,
+                color = if (c.unread > 0 && !c.muted) colors.primary else colors.onSurfaceVariant,
+                fontWeight = if (c.unread > 0) FontWeight.SemiBold else FontWeight.Normal
+            )
+            if (c.unread > 0) {
+                Spacer(Modifier.height(4.dp))
+                if (c.muted) {
+                    Text(
+                        if (c.unread > 99) "99+" else "${c.unread}",
+                        color = colors.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                            .background(colors.surfaceVariant).padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                } else UnreadBadge(c.unread)
+            }
         }
     }
 }
 
 @Composable
 fun ConversationMenu(vm: MainViewModel, c: Conversation, onClose: () -> Unit) {
-    AlertDialog(onDismissRequest = onClose, confirmButton = {}, title = { Text(c.name) }, text = {
-        Column {
-            TextButton(onClick = { vm.setPinned(c, !c.pinned); onClose() }) { Text(if (c.pinned) "取消置顶" else "置顶会话") }
-            TextButton(onClick = { vm.setMuted(c, !c.muted); onClose() }) { Text(if (c.muted) "取消免打扰" else "消息免打扰") }
-            TextButton(onClick = { vm.markRead(c); onClose() }) { Text("标为已读") }
-            TextButton(onClick = { vm.setArchived(c, !c.archived); onClose() }) { Text(if (c.archived) "取消归档" else "归档会话") }
-            TextButton(onClick = { vm.removeConversation(c); onClose() }) { Text("删除会话") }
+    AlertDialog(
+        onDismissRequest = onClose,
+        confirmButton = {},
+        title = { Text(c.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                MenuRow(if (c.pinned) "取消置顶" else "置顶会话") { vm.setPinned(c, !c.pinned); onClose() }
+                MenuRow(if (c.muted) "取消免打扰" else "消息免打扰") { vm.setMuted(c, !c.muted); onClose() }
+                MenuRow("标为已读") { vm.markRead(c); onClose() }
+                MenuRow(if (c.archived) "取消归档" else "归档会话") { vm.setArchived(c, !c.archived); onClose() }
+                MenuRow("删除会话", danger = true) { vm.removeConversation(c); onClose() }
+            }
         }
-    })
+    )
+}
+
+@Composable
+private fun MenuRow(label: String, danger: Boolean = false, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+    ) {
+        Text(
+            label,
+            color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
 }
 
 @Composable
 fun ContactsTab(vm: MainViewModel, onDialog: (String) -> Unit) {
     var menuFor by remember { mutableStateOf<Conversation?>(null) }
+    val colors = MaterialTheme.colorScheme
     val q = vm.query.trim().lowercase()
     val list = vm.friends.filter { q.isEmpty() || it.name.lowercase().contains(q) }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(12.dp)) {
-            Button(onClick = { onDialog("addFriend") }, modifier = Modifier.weight(1f)) { Text("添加好友") }
-            Spacer(Modifier.width(8.dp))
-            OutlinedButton(onClick = { onDialog("myCode") }, modifier = Modifier.weight(1f)) { Text("我的好友码") }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Button(
+                onClick = { onDialog("addFriend") },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f).height(44.dp)
+            ) { Text("添加好友") }
+            Spacer(Modifier.width(10.dp))
+            OutlinedButton(
+                onClick = { onDialog("myCode") },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f).height(44.dp)
+            ) { Text("我的好友码") }
         }
-        Text("好友 · ${vm.friends.size}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
+        Text(
+            "好友 · ${vm.friends.size}", fontSize = 12.sp, fontWeight = FontWeight.Medium,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
+        )
         if (list.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(if (q.isEmpty()) "还没有好友，粘贴好友码添加" else "没有找到好友", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            EmptyState(
+                emoji = if (q.isEmpty()) "👥" else "🔍",
+                title = if (q.isEmpty()) "还没有好友" else "没有找到好友",
+                subtitle = if (q.isEmpty()) "把好友码发给对方，或粘贴对方的好友码添加" else "换个关键词试试"
+            )
         } else {
-            LazyColumn(Modifier.fillMaxSize()) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(vertical = 4.dp)
+            ) {
                 items(list, key = { it.roomId }) { f ->
                     ConversationRow(f, onClick = { vm.openChat(f) }, onLongClick = { menuFor = f })
-                    HorizontalDivider(Modifier.padding(start = 70.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 }
             }
         }
     }
     menuFor?.let { f ->
-        AlertDialog(onDismissRequest = { menuFor = null }, confirmButton = {}, title = { Text(f.name) }, text = {
-            Column {
-                TextButton(onClick = { onDialog("noteFor:" + f.roomId); menuFor = null }) { Text("设置备注") }
-                TextButton(onClick = { vm.setPinned(f, !f.pinned); menuFor = null }) { Text(if (f.pinned) "取消置顶" else "置顶") }
-                TextButton(onClick = { vm.setMuted(f, !f.muted); menuFor = null }) { Text(if (f.muted) "取消免打扰" else "免打扰") }
-                TextButton(onClick = { vm.removeFriend(f.roomId); menuFor = null }) { Text("删除好友") }
+        AlertDialog(
+            onDismissRequest = { menuFor = null },
+            confirmButton = {},
+            title = { Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column(Modifier.fillMaxWidth()) {
+                    MenuRow("设置备注") { onDialog("noteFor:" + f.roomId); menuFor = null }
+                    MenuRow(if (f.pinned) "取消置顶" else "置顶") { vm.setPinned(f, !f.pinned); menuFor = null }
+                    MenuRow(if (f.muted) "取消免打扰" else "免打扰") { vm.setMuted(f, !f.muted); menuFor = null }
+                    MenuRow("删除好友", danger = true) { vm.removeFriend(f.roomId); menuFor = null }
+                }
             }
-        })
+        )
     }
 }
 
 @Composable
 fun MeTab(vm: MainViewModel, onDialog: (String) -> Unit) {
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Avatar(vm.nickname.ifBlank { "我" }, 76.dp)
-            Spacer(Modifier.height(10.dp))
-            Text(vm.nickname.ifBlank { "未设置昵称" }, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text("ID #" + vm.identity.take(8).ifEmpty { "--------" }, fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = Color.Transparent,
+            tonalElevation = 2.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(colors.primaryContainer, colors.surface)))
+                    .padding(vertical = 22.dp, horizontal = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Avatar(vm.nickname.ifBlank { "我" }, 76.dp)
+                Spacer(Modifier.height(10.dp))
+                Text(vm.nickname.ifBlank { "未设置昵称" }, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "ID #" + vm.identity.take(8).ifEmpty { "--------" }, fontSize = 12.sp,
+                    color = colors.onSurfaceVariant
+                )
+            }
         }
-        Spacer(Modifier.height(16.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            Stat("好友", vm.friends.size.toString())
-            Stat("未读", vm.conversations.sumOf { it.unread }.toString())
-            Stat("归档", vm.archivedCount.toString())
+        Spacer(Modifier.height(14.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Stat("好友", vm.friends.size.toString(), Modifier.weight(1f))
+            Stat("未读", vm.conversations.sumOf { it.unread }.toString(), Modifier.weight(1f))
+            Stat("归档", vm.archivedCount.toString(), Modifier.weight(1f))
         }
-        Spacer(Modifier.height(12.dp))
-        MeRow("修改昵称") { onDialog("nickname") }
-        MeRow("我的好友码") { onDialog("myCode") }
-        MeRow("归档会话") { onDialog("archived") }
-        MeRow("全部标为已读") { vm.markAllRead() }
-        MeRow("关于轻聊 " + BuildConfig.VERSION_NAME) { onDialog("about") }
+        Spacer(Modifier.height(14.dp))
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = colors.surface,
+            tonalElevation = 2.dp,
+            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                MeRow("✏️", "修改昵称") { onDialog("nickname") }
+                MeRow("🎫", "我的好友码") { onDialog("myCode") }
+                MeRow("🗂️", "归档会话") { onDialog("archived") }
+                MeRow("✅", "全部标为已读") { vm.markAllRead() }
+                MeRow("ℹ️", "关于轻聊 " + BuildConfig.VERSION_NAME, showDivider = false) { onDialog("about") }
+            }
+        }
     }
 }
 
 @Composable
-private fun Stat(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface).padding(18.dp, 10.dp)) {
-        Text(value, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+private fun Stat(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier.clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(vertical = 12.dp)
+    ) {
+        Text(value, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(2.dp))
         Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun MeRow(label: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp, horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically) {
+private fun MeRow(icon: String, label: String, showDivider: Boolean = true, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick)
+            .padding(vertical = 13.dp, horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(icon, fontSize = 15.sp)
+        Spacer(Modifier.width(10.dp))
         Text(label, fontSize = 15.sp, modifier = Modifier.weight(1f))
         Text("›", fontSize = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+    if (showDivider) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+    }
 }
 
 @Composable
 fun ChatScreen(vm: MainViewModel) {
     val c = vm.chat ?: return
+    val colors = MaterialTheme.colorScheme
     val state = rememberLazyListState()
-    LaunchedEffect(vm.messages.size) { if (vm.messages.isNotEmpty()) state.animateScrollToItem(vm.messages.size - 1) }
+    var showMembers by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
+    var lastScrolledId by remember(c.roomId) { mutableStateOf<String?>(null) }
+    var didInitialScroll by remember(c.roomId) { mutableStateOf(false) }
+    val lastId = vm.messages.lastOrNull()?.id
+    LaunchedEffect(lastId) {
+        if (lastId != null && lastId != lastScrolledId) {
+            lastScrolledId = lastId
+            if (!didInitialScroll) {
+                state.scrollToItem(vm.messages.lastIndex)
+                didInitialScroll = true
+            } else {
+                state.animateScrollToItem(vm.messages.lastIndex)
+            }
+        }
+    }
+    val disconnected = vm.chatStatus.startsWith("已断开") || vm.chatStatus.contains("重连") || vm.chatStatus == "连接失败"
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = colors.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { vm.closeChat() }) { Text("←", fontSize = 26.sp) }
-                Avatar(c.name, 36.dp)
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(c.name, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(vm.chatStatus + if (vm.chatMembers > 0) " · ${vm.chatMembers} 人在线" else "", fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Surface(color = colors.surface, tonalElevation = 2.dp, shadowElevation = 2.dp) {
+                Row(
+                    Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { vm.closeChat() }) {
+                        Text("←", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = colors.onSurface)
+                    }
+                    Row(
+                        Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                            .clickable { showMembers = true }
+                            .padding(horizontal = 4.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Avatar(c.name, 38.dp)
+                        Spacer(Modifier.width(9.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                c.name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            val status = buildString {
+                                append(vm.chatStatus.ifBlank { "连接中…" })
+                                if (vm.chatMembers > 0) append(" · ${vm.chatMembers} 人在线")
+                            }
+                            Text(
+                                status, fontSize = 11.sp,
+                                color = if (disconnected) colors.error else colors.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    IconButton(onClick = { showSearch = true }) {
+                        Text("🔍", fontSize = 17.sp)
+                    }
                 }
             }
         },
         bottomBar = {
-            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(value = vm.chatInput, onValueChange = { vm.chatInput = it; vm.sendTyping() },
-                    placeholder = { Text("说点什么…") }, modifier = Modifier.weight(1f), maxLines = 4)
-                Spacer(Modifier.width(6.dp))
-                Button(onClick = { vm.sendMessage() }, enabled = vm.chatInput.isNotBlank() && !vm.chatSending) { Text("发送") }
+            Surface(color = colors.surface, tonalElevation = 3.dp, shadowElevation = 3.dp) {
+                Row(
+                    Modifier.fillMaxWidth().navigationBarsPadding().imePadding()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    OutlinedTextField(
+                        value = vm.chatInput,
+                        onValueChange = { vm.chatInput = it; vm.sendTyping() },
+                        placeholder = { Text("说点什么…") },
+                        modifier = Modifier.weight(1f),
+                        maxLines = 4,
+                        shape = RoundedCornerShape(22.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = colors.surfaceContainerLow,
+                            unfocusedContainerColor = colors.surfaceContainerLow,
+                            focusedBorderColor = colors.primary.copy(alpha = 0.65f),
+                            unfocusedBorderColor = colors.outlineVariant
+                        )
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = { vm.sendMessage() },
+                        enabled = vm.chatInput.isNotBlank() && !vm.chatSending,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    ) { Text("发送", fontWeight = FontWeight.SemiBold) }
+                }
             }
         }
     ) { inner ->
         Column(Modifier.fillMaxSize().padding(inner)) {
-            vm.chatError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(8.dp)) }
-            if (vm.chatStatus.startsWith("已断开") || vm.chatStatus.contains("重连")) {
-                Text(vm.chatStatus, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(6.dp))
+            vm.chatError?.let {
+                Surface(color = colors.errorContainer, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        it, color = colors.onErrorContainer, fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
             }
-            LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp), state = state) {
-                if (vm.chatLoading) item { Text("加载中…", modifier = Modifier.padding(8.dp)) }
-                if (vm.messages.isNotEmpty()) item {
-                    TextButton(onClick = { vm.loadMore() }) { Text("加载更早消息") }
+            if (disconnected) {
+                Surface(color = colors.errorContainer, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        vm.chatStatus, color = colors.onErrorContainer, fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
                 }
-                items(vm.messages, key = { it.id }) { m ->
-                    ChatBubble(vm, m)
+            }
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp),
+                state = state,
+                contentPadding = PaddingValues(top = 6.dp, bottom = 10.dp)
+            ) {
+                if (vm.chatLoading && vm.messages.isEmpty()) item(key = "loading") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("加载中…", fontSize = 13.sp, color = colors.onSurfaceVariant)
+                    }
                 }
-                item { if (vm.chatTyping.isNotEmpty()) Text(vm.chatTyping, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (vm.chatHasMore && vm.messages.isNotEmpty()) item(key = "loadMore") {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                        if (vm.chatLoading) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        } else {
+                            TextButton(onClick = { vm.loadMore() }) { Text("加载更早消息") }
+                        }
+                    }
+                }
+                itemsIndexed(vm.messages, key = { _, m -> m.id }) { idx, m ->
+                    val prev = vm.messages.getOrNull(idx - 1)
+                    val showDate = prev == null || dayKey(prev.created) != dayKey(m.created)
+                    Column {
+                        if (showDate) DateSeparator(m.created)
+                        ChatBubble(vm, m)
+                    }
+                }
+                if (vm.chatTyping.isNotEmpty()) item(key = "typing") {
+                    Text(
+                        vm.chatTyping, fontSize = 12.sp, color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 10.dp, top = 4.dp, bottom = 4.dp)
+                    )
+                }
+                if (vm.messages.isEmpty() && !vm.chatLoading) item(key = "empty") {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 60.dp), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("👋", fontSize = 34.sp)
+                            Spacer(Modifier.height(8.dp))
+                            Text("还没有消息，打个招呼吧", fontSize = 14.sp, color = colors.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (showMembers) MembersDialog(vm) { showMembers = false }
+    if (showSearch) ChatSearchDialog(vm) { showSearch = false }
+}
+
+@Composable
+private fun DateSeparator(ts: Long) {
+    val label = dateSeparatorText(ts)
+    if (label.isEmpty()) return
+    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Text(
+                label, fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ChatBubble(vm: MainViewModel, m: ChatMessage) {
+    val mine = m.mine
+    val ctx = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val maxBubbleWidth = (LocalConfiguration.current.screenWidthDp.dp * 0.78f)
+    var menu by remember(m.id) { mutableStateOf(false) }
+    val shape = if (mine) RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 6.dp, bottomStart = 20.dp)
+    else RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = 6.dp)
+    val bubbleColor = when {
+        m.deleted -> colors.surfaceVariant.copy(alpha = 0.65f)
+        mine -> colors.primary
+        else -> colors.surfaceContainerHigh
+    }
+    val textColor = when {
+        m.deleted -> colors.onSurfaceVariant
+        mine -> colors.onPrimary
+        else -> colors.onSurface
+    }
+    val body = when {
+        m.deleted -> "消息已删除"
+        m.kind == "text" || m.kind == "system" -> m.text
+        else -> m.preview()
+    }
+    if (m.kind == "system" && !m.deleted) {
+        Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+            Surface(shape = RoundedCornerShape(12.dp), color = colors.surfaceVariant.copy(alpha = 0.7f)) {
+                Text(
+                    m.text, fontSize = 12.sp, color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+        return
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start
+    ) {
+        Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
+            if (!mine && !m.deleted) {
+                Text(
+                    m.nickname.ifBlank { "匿名" }, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    color = avatarColor(m.nickname), modifier = Modifier.padding(start = 8.dp, bottom = 2.dp)
+                )
+            }
+            Box {
+                Column(
+                    Modifier.widthIn(max = maxBubbleWidth)
+                        .clip(shape)
+                        .background(bubbleColor)
+                        .combinedClickable(onClick = {}, onLongClick = { menu = true })
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(body, fontSize = 15.sp, color = textColor, lineHeight = 21.sp)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        clockText(m.created), fontSize = 10.sp,
+                        color = textColor.copy(alpha = 0.65f),
+                        modifier = Modifier.align(Alignment.End)
+                    )
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (!m.deleted && body.isNotBlank()) {
+                        DropdownMenuItem(
+                            text = { Text("复制文字") },
+                            onClick = {
+                                copyToClipboard(ctx, "轻聊消息", body)
+                                vm.toast("已复制消息")
+                                menu = false
+                            }
+                        )
+                    }
+                    if (mine && !m.deleted) {
+                        DropdownMenuItem(
+                            text = { Text("删除消息", color = colors.error) },
+                            onClick = {
+                                menu = false
+                                vm.deleteMessage(m)
+                            }
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ChatBubble(vm: MainViewModel, m: ChatMessage) {
-    val mine = m.mine
-    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
-        Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
-            if (!mine) Text(m.nickname, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Box(Modifier.clip(RoundedCornerShape(16.dp))
-                .background(if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
-                .padding(horizontal = 12.dp, vertical = 8.dp)) {
-                Text(if (m.deleted) "消息已删除" else if (m.kind == "text") m.text else m.preview(),
-                    fontSize = 15.sp,
-                    color = if (m.deleted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+private fun MembersDialog(vm: MainViewModel, onClose: () -> Unit) {
+    val names = vm.chatMemberNames
+    val colors = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("成员" + if (vm.chatMembers > 0) " · ${vm.chatMembers} 人" else "") },
+        text = {
+            if (names.isEmpty()) {
+                Text(
+                    "暂无成员信息" + if (vm.chatMembers > 0) "（当前 ${vm.chatMembers} 人在线）" else "",
+                    color = colors.onSurfaceVariant, fontSize = 14.sp
+                )
+            } else {
+                Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+                    names.forEach { name ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Avatar(name, 32.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text(name, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
             }
-            Text(timeText(m.created), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("关闭") } }
+    )
+}
+
+@Composable
+private fun ChatSearchDialog(vm: MainViewModel, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    var q by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<ChatMessage>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    fun runSearch() {
+        val query = q.trim()
+        if (query.isEmpty()) { error = "请输入搜索关键词"; return }
+        loading = true
+        error = null
+        vm.searchMessages(query) { list, err ->
+            loading = false
+            if (err != null) {
+                error = err
+                results = null
+            } else {
+                results = list ?: emptyList()
+                error = null
+            }
         }
     }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("搜索消息") },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = q,
+                        onValueChange = { q = it; error = null },
+                        singleLine = true,
+                        placeholder = { Text("输入关键词") },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = { runSearch() },
+                        enabled = !loading && q.isNotBlank(),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                    ) { Text("搜索") }
+                }
+                error?.let {
+                    Text(
+                        it, color = colors.error, fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
+                if (loading) {
+                    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    }
+                }
+                results?.let { list ->
+                    if (list.isEmpty()) {
+                        Text(
+                            "没有找到相关消息", color = colors.onSurfaceVariant,
+                            fontSize = 14.sp, modifier = Modifier.padding(top = 12.dp)
+                        )
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth().padding(top = 8.dp)
+                                .heightIn(max = 300.dp).verticalScroll(rememberScrollState())
+                        ) {
+                            list.forEach { m ->
+                                val body = if (m.deleted) "消息已删除" else if (m.kind == "text" || m.kind == "system") m.text else m.preview()
+                                Column(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            if (!m.deleted && body.isNotBlank()) {
+                                                copyToClipboard(ctx, "轻聊消息", body)
+                                                vm.toast("已复制消息")
+                                            }
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            m.nickname.ifBlank { "匿名" }, fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold, color = avatarColor(m.nickname),
+                                            modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(timeText(m.created), fontSize = 11.sp, color = colors.onSurfaceVariant)
+                                    }
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(body, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.45f))
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("关闭") } }
+    )
 }
 
 @Composable
@@ -449,10 +1170,29 @@ fun AddFriendDialog(vm: MainViewModel, onClose: () -> Unit) {
     var text by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = onClose, title = { Text("添加好友") },
-        text = { Column { Text("粘贴对方的好友码（QLF1. 开头）"); OutlinedTextField(text, { text = it }, label = { Text("好友码") }, singleLine = true); error?.let { Text(it, color = MaterialTheme.colorScheme.error) } } },
-        confirmButton = { TextButton(onClick = { busy = true; vm.addFriend(text) { e -> busy = false; error = e; if (e == null) onClose() } }, enabled = !busy) { Text("添加") } },
-        dismissButton = { TextButton(onClick = onClose) { Text("取消") } })
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("添加好友") },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                Text("粘贴对方的好友码（QLF1. 开头）", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = text, onValueChange = { text = it; error = null },
+                    label = { Text("好友码") }, singleLine = true,
+                    shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()
+                )
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                busy = true
+                vm.addFriend(text) { e -> busy = false; error = e; if (e == null) onClose() }
+            }, enabled = !busy) { Text("添加") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("取消") } }
+    )
 }
 
 @Composable
@@ -460,32 +1200,57 @@ fun MyCodeDialog(vm: MainViewModel, onClose: () -> Unit) {
     var code by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val ctx = LocalContext.current
+    val colors = MaterialTheme.colorScheme
     LaunchedEffect(Unit) { vm.myFriendCode { c, e -> code = c; error = e } }
-    AlertDialog(onDismissRequest = onClose, title = { Text("我的好友码") },
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("我的好友码") },
         text = {
-            Column {
-                if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error)
-                else if (code == null) Text("正在生成…")
+            Column(Modifier.fillMaxWidth()) {
+                if (error != null) Text(error!!, color = colors.error)
+                else if (code == null) Text("正在生成…", color = colors.onSurfaceVariant)
                 else {
-                    Text("发给对方，让其在「联系人 → 添加好友」粘贴：")
-                    Text(code!!, fontSize = 13.sp, modifier = Modifier.padding(8.dp).background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp))
+                    Text("发给对方，让其在「联系人 → 添加好友」粘贴：", fontSize = 13.sp, color = colors.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        code!!, fontSize = 13.sp,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .background(colors.surfaceContainerHigh).padding(10.dp)
+                    )
+                    Spacer(Modifier.height(4.dp))
                     TextButton(onClick = {
-                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("轻聊好友码", code)); vm.toast("已复制好友码")
+                        copyToClipboard(ctx, "轻聊好友码", code!!)
+                        vm.toast("已复制好友码")
                     }) { Text("复制好友码") }
                 }
             }
-        }, confirmButton = { TextButton(onClick = onClose) { Text("关闭") } })
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("关闭") } }
+    )
 }
 
 @Composable
 fun NicknameDialog(vm: MainViewModel, onClose: () -> Unit) {
     var name by remember { mutableStateOf(vm.nickname) }
     var error by remember { mutableStateOf<String?>(null) }
-    AlertDialog(onDismissRequest = onClose, title = { Text("修改昵称") },
-        text = { Column { OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("昵称") }); error?.let { Text(it, color = MaterialTheme.colorScheme.error) } } },
-        confirmButton = { TextButton(onClick = { vm.saveNickname(name.trim()) { e -> error = e; if (e == null) onClose() } }) { Text("保存") } },
-        dismissButton = { TextButton(onClick = onClose) { Text("取消") } })
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("修改昵称") },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it; error = null },
+                    singleLine = true, label = { Text("昵称") },
+                    shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()
+                )
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { vm.saveNickname(name.trim()) { e -> error = e; if (e == null) onClose() } }) { Text("保存") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("取消") } }
+    )
 }
 
 @Composable
@@ -493,10 +1258,33 @@ fun CreateRoomDialog(vm: MainViewModel, onClose: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    AlertDialog(onDismissRequest = onClose, title = { Text("创建私人房间") },
-        text = { Column { OutlinedTextField(name, { name = it }, label = { Text("房间名称") }, singleLine = true); OutlinedTextField(password, { password = it }, label = { Text("房间口令（至少 8 位）") }, singleLine = true); error?.let { Text(it, color = MaterialTheme.colorScheme.error) } } },
-        confirmButton = { TextButton(onClick = { if (password.length < 8) error = "口令至少 8 个字符" else vm.createRoom(name.trim(), password) { e -> error = e; if (e == null) onClose() } }) { Text("创建") } },
-        dismissButton = { TextButton(onClick = onClose) { Text("取消") } })
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("创建私人房间") },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it },
+                    label = { Text("房间名称") }, singleLine = true,
+                    shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = password, onValueChange = { password = it; error = null },
+                    label = { Text("房间口令（至少 8 位）") }, singleLine = true,
+                    shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()
+                )
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (password.length < 8) error = "口令至少 8 个字符"
+                else vm.createRoom(name.trim(), password) { e -> error = e; if (e == null) onClose() }
+            }) { Text("创建") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("取消") } }
+    )
 }
 
 @Composable
@@ -504,46 +1292,91 @@ fun JoinRoomDialog(vm: MainViewModel, onClose: () -> Unit) {
     var id by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    AlertDialog(onDismissRequest = onClose, title = { Text("通过房号加入") },
-        text = { Column { OutlinedTextField(id, { id = it }, label = { Text("房号") }, singleLine = true); OutlinedTextField(password, { password = it }, label = { Text("房间口令") }, singleLine = true); error?.let { Text(it, color = MaterialTheme.colorScheme.error) } } },
-        confirmButton = { TextButton(onClick = { vm.joinRoom(id.trim(), password) { e -> error = e; if (e == null) onClose() } }) { Text("加入") } },
-        dismissButton = { TextButton(onClick = onClose) { Text("取消") } })
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("通过房号加入") },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = id, onValueChange = { id = it },
+                    label = { Text("房号") }, singleLine = true,
+                    shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = password, onValueChange = { password = it; error = null },
+                    label = { Text("房间口令") }, singleLine = true,
+                    shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()
+                )
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { vm.joinRoom(id.trim(), password) { e -> error = e; if (e == null) onClose() } }) { Text("加入") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("取消") } }
+    )
 }
 
 @Composable
 fun PlusMenuDialog(choose: (String) -> Unit) {
-    AlertDialog(onDismissRequest = { choose("") }, title = { Text("新建") }, text = {
-        Column {
-            TextButton(onClick = { choose("createRoom") }) { Text("创建私人房间") }
-            TextButton(onClick = { choose("joinRoom") }) { Text("通过房号加入") }
-            TextButton(onClick = { choose("addFriend") }) { Text("添加好友") }
-        }
-    }, confirmButton = {}, dismissButton = { TextButton(onClick = { choose("") }) { Text("取消") } })
+    AlertDialog(
+        onDismissRequest = { choose("") },
+        title = { Text("新建") },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                MenuRow("创建私人房间") { choose("createRoom") }
+                MenuRow("通过房号加入") { choose("joinRoom") }
+                MenuRow("添加好友") { choose("addFriend") }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = { choose("") }) { Text("取消") } }
+    )
 }
 
 @Composable
 fun ArchivedDialog(vm: MainViewModel, onClose: () -> Unit) {
     val list = vm.store.chats(true)
-    AlertDialog(onDismissRequest = onClose, title = { Text("归档会话") }, text = {
-        if (list.isEmpty()) Text("暂无归档会话") else Column {
-            list.forEach { c -> TextButton(onClick = { vm.setArchived(c, false); onClose() }) { Text("恢复：" + c.name) } }
-        }
-    }, confirmButton = { TextButton(onClick = onClose) { Text("关闭") } })
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("归档会话") },
+        text = {
+            if (list.isEmpty()) Text("暂无归档会话", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else Column(Modifier.fillMaxWidth().heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+                list.forEach { c ->
+                    MenuRow("恢复：" + c.name) { vm.setArchived(c, false); onClose() }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("关闭") } }
+    )
 }
 
 @Composable
 fun AboutDialog(onClose: () -> Unit) {
-    AlertDialog(onDismissRequest = onClose, title = { Text("关于轻聊") },
-        text = { Text("轻聊 ${BuildConfig.VERSION_NAME}\n\n全新 Compose 重写版。\n匿名不等于端到端加密，服务端会保存聊天内容。") },
-        confirmButton = { TextButton(onClick = onClose) { Text("好的") } })
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("关于轻聊") },
+        text = { Text("轻聊 ${BuildConfig.VERSION_NAME}\n\n全新 Compose 重写版。\n匿名不等于端到端加密，服务端会保存聊天内容。", lineHeight = 21.sp) },
+        confirmButton = { TextButton(onClick = onClose) { Text("好的") } }
+    )
 }
-
 
 @Composable
 fun NoteDialog(vm: MainViewModel, roomId: String, onClose: () -> Unit) {
     var note by remember { mutableStateOf(vm.store.friendNote(roomId)) }
-    AlertDialog(onDismissRequest = onClose, title = { Text("设置备注") },
-        text = { OutlinedTextField(note, { note = it }, singleLine = true, label = { Text("备注名（留空则显示原名）") }) },
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("设置备注") },
+        text = {
+            OutlinedTextField(
+                value = note, onValueChange = { note = it },
+                singleLine = true, label = { Text("备注名（留空则显示原名）") },
+                shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()
+            )
+        },
         confirmButton = { TextButton(onClick = { vm.setFriendNote(roomId, note.trim()); onClose() }) { Text("保存") } },
-        dismissButton = { TextButton(onClick = onClose) { Text("取消") } })
+        dismissButton = { TextButton(onClick = onClose) { Text("取消") } }
+    )
 }

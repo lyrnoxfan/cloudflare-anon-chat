@@ -43,9 +43,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var chatError by mutableStateOf<String?>(null)
     var chatInput by mutableStateOf("")
     var chatSending by mutableStateOf(false)
+    var chatHasMore by mutableStateOf(false)
+    val chatMemberNames = mutableStateListOf<String>()
     private var chatNext: String? = null
     private var socket: WebSocket? = null
     private var pingJob: Job? = null
+    private var reconnectJob: Job? = null
+    private var reconnectAttempt = 0
+    private var needsResync = false
+    private var socketGeneration = 0
 
     init {
         viewModelScope.launch {
@@ -54,8 +60,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (s != null && s.nickname.isNotBlank()) {
                     store.setNickname(s.nickname); store.setIdentity(s.id); signedIn = true
                     refresh()
+                } else {
+                    val savedName = store.nickname().trim()
+                    if (savedName.isNotEmpty()) {
+                        try {
+                            val renewed = api.createSession(savedName)
+                            store.setNickname(renewed.nickname.ifBlank { savedName })
+                            store.setIdentity(renewed.id)
+                            signedIn = true
+                            refresh()
+                        } catch (_: Exception) {
+                            signedIn = false
+                        }
+                    } else {
+                        signedIn = false
+                    }
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) { signedIn = false }
             store.repairLegacyFriendRooms()
             refresh()
         }
@@ -169,27 +190,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         chat = c
         messages.clear()
         chatNext = null
+        chatHasMore = false
         chatLoading = true
         chatError = null
         chatStatus = "正在连接…"
         chatTyping = ""
         chatMembers = 0
+        chatMemberNames.clear()
         viewModelScope.launch {
             try {
-                val state = api.roomState(c.roomId)
+                val state: RoomInfo = try {
+                    api.roomState(c.roomId)
+                } catch (e: ApiException) {
+                    if (e.code == 403 && c.password.isNotEmpty()) {
+                        api.joinRoom(c.roomId, c.password)
+                        api.roomState(c.roomId)
+                    } else throw e
+                }
                 if (chat?.roomId == c.roomId) {
-                    chat = c.copy(name = state.name.ifBlank { c.name })
+                    val name = state.name.ifBlank { c.name }
+                    chat = c.copy(name = name)
+                    if (state.name.isNotBlank()) store.touchRoom(c.roomId, state.name, c.password)
                     chatStatus = "已连接"
                 }
                 val page = api.history(c.roomId)
                 if (chat?.roomId != c.roomId) return@launch
                 messages.clear(); messages.addAll(page.messages)
                 chatNext = page.next
+                chatHasMore = !page.next.isNullOrBlank()
                 for (m in page.messages) store.updatePreview(c.roomId, m.preview(), m.created, m.id)
                 store.markRead(c.roomId); refresh()
                 chatLoading = false
                 connectSocket(c.roomId)
             } catch (e: Exception) {
+                if (chat?.roomId != c.roomId) return@launch
                 chatLoading = false
                 chatError = e.message ?: "加载失败"
                 chatStatus = "连接失败"
@@ -197,28 +231,85 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun connectSocket(roomId: String) {
+    private fun connectSocket(roomId: String, resync: Boolean = false) {
+        reconnectJob?.cancel(); reconnectJob = null
+        pingJob?.cancel(); pingJob = null
+        if (!resync) reconnectAttempt = 0
+        needsResync = resync
+        socketGeneration++
+        val gen = socketGeneration
         socket?.close(1000, "换房")
-        pingJob?.cancel()
         socket = api.openSocket(roomId, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 viewModelScope.launch {
-                    if (chat?.roomId == roomId) chatStatus = "已连接"
+                    if (chat?.roomId != roomId || gen != socketGeneration) return@launch
+                    chatStatus = "已连接"
+                    reconnectAttempt = 0
+                    reconnectJob?.cancel(); reconnectJob = null
+                    pingJob?.cancel()
                     pingJob = viewModelScope.launch {
                         while (true) { delay(25000); try { webSocket.send("ping") } catch (_: Exception) {} }
+                    }
+                    if (needsResync) {
+                        needsResync = false
+                        resyncHistory(roomId)
                     }
                 }
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
-                viewModelScope.launch { if (chat?.roomId == roomId) handleEvent(text) }
+                viewModelScope.launch { if (chat?.roomId == roomId && gen == socketGeneration) handleEvent(text) }
             }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                viewModelScope.launch { if (chat?.roomId == roomId) chatStatus = "已断开，正在重连…" }
+                viewModelScope.launch {
+                    if (chat?.roomId != roomId || gen != socketGeneration) return@launch
+                    chatStatus = "已断开，正在重连…"
+                    scheduleReconnect(roomId, gen)
+                }
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                viewModelScope.launch { if (chat?.roomId == roomId && code != 1000) chatStatus = "已断开" }
+                viewModelScope.launch {
+                    if (chat?.roomId != roomId || gen != socketGeneration) return@launch
+                    if (code == 1000) return@launch
+                    chatStatus = "已断开，正在重连…"
+                    scheduleReconnect(roomId, gen)
+                }
             }
         })
+    }
+
+    private fun scheduleReconnect(roomId: String, gen: Int) {
+        if (reconnectJob?.isActive == true) return
+        val delayMs = when (reconnectAttempt) {
+            0 -> 1000L
+            1 -> 2000L
+            2 -> 4000L
+            3 -> 8000L
+            else -> 15000L
+        }
+        if (reconnectAttempt < 4) reconnectAttempt++
+        needsResync = true
+        reconnectJob = viewModelScope.launch {
+            delay(delayMs)
+            reconnectJob = null
+            if (chat?.roomId == roomId && gen == socketGeneration) connectSocket(roomId, resync = true)
+        }
+    }
+
+    private fun resyncHistory(roomId: String) {
+        viewModelScope.launch {
+            try {
+                val page = api.history(roomId)
+                if (chat?.roomId != roomId) return@launch
+                val known = HashSet<String>()
+                for (m in messages) if (m.id.isNotEmpty()) known.add(m.id)
+                val fresh = page.messages.filter { it.id.isNotEmpty() && known.add(it.id) }
+                if (fresh.isNotEmpty()) {
+                    messages.addAll(fresh)
+                    for (m in fresh) store.updatePreview(roomId, m.preview(), m.created, m.id)
+                }
+                store.markRead(roomId); refresh()
+            } catch (_: Exception) {}
+        }
     }
 
     private fun handleEvent(text: String) {
@@ -234,6 +325,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 "presence" -> {
                     chatMembers = e.optInt("count", e.optJSONArray("members")?.length() ?: 0)
+                    val arr = e.optJSONArray("members")
+                    chatMemberNames.clear()
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i)
+                            val nick = if (o != null) o.optString("nickname", "") else arr.optString(i)
+                            if (nick.isNotBlank() && !chatMemberNames.contains(nick)) chatMemberNames.add(nick)
+                        }
+                    }
                 }
                 "deleted" -> {
                     val id = e.optString("id")
@@ -267,8 +367,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val page = api.history(c.roomId, next)
-                messages.addAll(0, page.messages)
+                val known = messages.mapTo(HashSet<String>()) { it.id }
+                val older = page.messages.filter { it.id.isEmpty() || known.add(it.id) }
+                messages.addAll(0, older)
                 chatNext = page.next
+                chatHasMore = !page.next.isNullOrBlank()
             } catch (e: Exception) { chatError = e.message }
             chatLoading = false
         }
@@ -286,7 +389,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (m.id.isNotEmpty() && messages.none { it.id == m.id }) messages.add(m)
                 store.noteMessage(c.roomId, m.preview(), m.created, false, m.id)
                 refresh()
-            } catch (e: Exception) { chatError = e.message ?: "发送失败"; chatInput = text }
+            } catch (e: Exception) {
+                if (chat?.roomId == c.roomId) {
+                    chatError = e.message ?: "发送失败"
+                    chatInput = text
+                }
+            }
             chatSending = false
         }
     }
@@ -300,20 +408,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeChat() {
+        reconnectJob?.cancel(); reconnectJob = null
         pingJob?.cancel(); pingJob = null
+        socketGeneration++
+        reconnectAttempt = 0
+        needsResync = false
         socket?.close(1000, "离开")
         socket = null
         chat = null
+        chatNext = null
+        chatHasMore = false
+        chatLoading = false
         chatError = null
         chatTyping = ""
+        chatMembers = 0
+        chatMemberNames.clear()
     }
 
     fun sendTyping() {
         try { socket?.send("{\"type\":\"typing\"}") } catch (_: Exception) {}
     }
 
+    fun searchMessages(q: String, done: (List<ChatMessage>?, String?) -> Unit) {
+        val c = chat
+        if (c == null) { done(null, "请先打开房间"); return }
+        val query = q.trim()
+        if (query.isEmpty()) { done(emptyList(), null); return }
+        viewModelScope.launch {
+            try { done(api.search(c.roomId, query), null) }
+            catch (e: Exception) { done(null, e.message ?: "搜索失败") }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
+        reconnectJob?.cancel()
         pingJob?.cancel()
         socket?.close(1000, "退出")
     }
