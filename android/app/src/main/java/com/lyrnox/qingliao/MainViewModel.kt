@@ -96,6 +96,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun switchTab(index: Int) {
+        if (tab != index) { tab = index; query = "" }
+    }
+
     fun refresh() {
         conversations = store.chats()
         friends = store.friends()
@@ -590,6 +594,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         super.onCleared()
+        cancelRecording()
         reconnectJob?.cancel()
         pingJob?.cancel()
         socket?.close(1000, "退出")

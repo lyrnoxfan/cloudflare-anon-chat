@@ -337,7 +337,7 @@ fun HomeScreen(vm: MainViewModel) {
             val unread = vm.conversations.sumOf { it.unread }
             NavigationBar(containerColor = colors.surface, tonalElevation = 3.dp) {
                 NavigationBarItem(
-                    selected = vm.tab == 0, onClick = { vm.tab = 0 },
+                    selected = vm.tab == 0, onClick = { vm.switchTab(0) },
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = colors.onPrimaryContainer,
                         indicatorColor = colors.primaryContainer
@@ -352,7 +352,7 @@ fun HomeScreen(vm: MainViewModel) {
                     label = { Text("聊天") }
                 )
                 NavigationBarItem(
-                    selected = vm.tab == 1, onClick = { vm.tab = 1 },
+                    selected = vm.tab == 1, onClick = { vm.switchTab(1) },
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = colors.onPrimaryContainer,
                         indicatorColor = colors.primaryContainer
@@ -360,7 +360,7 @@ fun HomeScreen(vm: MainViewModel) {
                     icon = { Text("👥", fontSize = 18.sp) }, label = { Text("联系人") }
                 )
                 NavigationBarItem(
-                    selected = vm.tab == 2, onClick = { vm.tab = 2 },
+                    selected = vm.tab == 2, onClick = { vm.switchTab(2) },
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = colors.onPrimaryContainer,
                         indicatorColor = colors.primaryContainer
@@ -425,6 +425,7 @@ fun HomeTopBar(vm: MainViewModel, onPlus: () -> Unit) {
                 }
             }
         }
+        if (vm.tab != 2) {
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = colors.surfaceContainerHigh,
@@ -462,6 +463,7 @@ fun HomeTopBar(vm: MainViewModel, onPlus: () -> Unit) {
                     )
                 }
             }
+        }
         }
         Spacer(Modifier.height(10.dp))
         HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.55f))
