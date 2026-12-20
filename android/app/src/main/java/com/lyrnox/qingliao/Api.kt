@@ -1,6 +1,8 @@
 package com.lyrnox.qingliao
 
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Cookie
@@ -10,7 +12,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
+import okio.source
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -24,6 +29,7 @@ class QingliaoApi(context: Context) {
         private val JSON = "application/json; charset=utf-8".toMediaType()
     }
 
+    private val appContext = context.applicationContext
     private val prefs = context.getSharedPreferences("qingliao_auth", Context.MODE_PRIVATE)
     private val cookies = ArrayList<Cookie>()
 
@@ -122,6 +128,77 @@ class QingliaoApi(context: Context) {
             out.add(ChatMessage(id = o.optString("id"), nickname = o.optString("nickname"), kind = o.optString("kind"), text = o.optString("snippet", o.optString("text")), created = o.optLong("created"), mine = o.optBoolean("mine")))
         }
         out
+    }
+
+
+    /** 附件上传：POST upload -> PUT bytes -> POST confirm-upload（与现有后端接口一致）。 */
+    suspend fun uploadMessage(roomId: String, uri: Uri): ChatMessage = withContext(Dispatchers.IO) {
+        val cr = appContext.contentResolver
+        var name = "file"
+        var size = -1L
+        try {
+            cr.query(uri, null, null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val si = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (ni >= 0) c.getString(ni)?.let { if (it.isNotBlank()) name = it }
+                    if (si >= 0 && !c.isNull(si)) size = c.getLong(si)
+                }
+            }
+        } catch (_: Exception) {}
+        val mime = (cr.getType(uri) ?: "application/octet-stream").take(100)
+        if (name.length > 180) name = name.substring(0, 180)
+        var bytes: ByteArray? = null
+        if (size <= 0) {
+            bytes = cr.openInputStream(uri)?.use { it.readBytes() } ?: throw Exception("无法读取文件")
+            size = bytes.size.toLong()
+        }
+        if (size <= 0) throw Exception("文件为空")
+        val clientId = java.util.UUID.randomUUID().toString()
+        val up = api("POST", "/api/r/$roomId/upload", JSONObject()
+            .put("clientId", clientId).put("size", size).put("mime", mime).put("filename", name))
+        val uploadId = up.optString("id")
+        val rawUrl = up.optString("url")
+        if (uploadId.isEmpty() || rawUrl.isEmpty()) throw Exception("上传授权失败")
+        val url = if (rawUrl.startsWith("http")) rawUrl else BASE + rawUrl
+        val data = bytes
+        val body = object : RequestBody() {
+            override fun contentType() = mime.toMediaType()
+            override fun contentLength(): Long = size
+            override fun writeTo(sink: BufferedSink) {
+                if (data != null) sink.write(data)
+                else {
+                    val input = cr.openInputStream(uri) ?: throw java.io.IOException("无法读取文件")
+                    input.source().use { sink.writeAll(it) }
+                }
+            }
+        }
+        var confirmed = false
+        try {
+            val put = Request.Builder().url(url).header("Origin", BASE).put(body).build()
+            client.newCall(put).execute().use { resp ->
+                if (!resp.isSuccessful) throw ApiException(resp.code, "上传失败（${resp.code}）")
+            }
+            val res = api("POST", "/api/r/$roomId/confirm-upload/$uploadId")
+            confirmed = true
+            toMessage(res.optJSONObject("message") ?: JSONObject())
+        } finally {
+            if (!confirmed) { try { api("POST", "/api/r/$roomId/cancel-upload/$uploadId") } catch (_: Exception) {} }
+        }
+    }
+
+    /** 下载消息媒体（图片显示用）；返回 null 表示失败。 */
+    suspend fun loadMedia(roomId: String, messageId: String): ByteArray? = withContext(Dispatchers.IO) {
+        try {
+            val j = api("GET", "/api/r/$roomId/download/$messageId")
+            val u = j.optString("url", "")
+            if (u.isEmpty()) return@withContext null
+            val target = if (u.startsWith("http")) u else BASE + u
+            client.newCall(Request.Builder().url(target).build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                resp.body?.bytes()
+            }
+        } catch (_: Exception) { null }
     }
 
     fun openSocket(roomId: String, listener: WebSocketListener): WebSocket {

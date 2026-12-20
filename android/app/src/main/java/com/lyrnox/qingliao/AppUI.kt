@@ -3,9 +3,13 @@ package com.lyrnox.qingliao
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -71,7 +75,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +87,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -763,6 +771,9 @@ fun ChatScreen(vm: MainViewModel) {
     val c = vm.chat ?: return
     val colors = MaterialTheme.colorScheme
     val state = rememberLazyListState()
+    val attachPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) vm.sendAttachment(uri)
+    }
     var showMembers by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var lastScrolledId by remember(c.roomId) { mutableStateOf<String?>(null) }
@@ -829,6 +840,10 @@ fun ChatScreen(vm: MainViewModel) {
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.Bottom
                 ) {
+                    IconButton(onClick = { attachPicker.launch("*/*") }, enabled = !vm.chatUploading) {
+                        if (vm.chatUploading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        else Text("📎", fontSize = 18.sp)
+                    }
                     OutlinedTextField(
                         value = vm.chatInput,
                         onValueChange = { vm.chatInput = it; vm.sendTyping() },
@@ -997,7 +1012,11 @@ private fun ChatBubble(vm: MainViewModel, m: ChatMessage) {
                         .combinedClickable(onClick = {}, onLongClick = { menu = true })
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    Text(body, fontSize = 15.sp, color = textColor, lineHeight = 21.sp)
+                    if (m.kind == "image" && !m.deleted) {
+                        MessageImage(vm, m)
+                    } else {
+                        Text(body, fontSize = 15.sp, color = textColor, lineHeight = 21.sp)
+                    }
                     Spacer(Modifier.height(2.dp))
                     Text(
                         clockText(m.created), fontSize = 10.sp,
@@ -1379,4 +1398,32 @@ fun NoteDialog(vm: MainViewModel, roomId: String, onClose: () -> Unit) {
         confirmButton = { TextButton(onClick = { vm.setFriendNote(roomId, note.trim()); onClose() }) { Text("保存") } },
         dismissButton = { TextButton(onClick = onClose) { Text("取消") } }
     )
+}
+
+
+@Composable
+private fun MessageImage(vm: MainViewModel, m: ChatMessage) {
+    val roomId = vm.chat?.roomId ?: return
+    var bitmap by remember(m.id) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var failed by remember(m.id) { mutableStateOf(false) }
+    LaunchedEffect(m.id) {
+        val bytes = withContext(Dispatchers.IO) { vm.api.loadMedia(roomId, m.id) }
+        if (bytes != null) {
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            if (bmp != null) bitmap = bmp.asImageBitmap() else failed = true
+        } else failed = true
+    }
+    when {
+        bitmap != null -> Image(
+            bitmap = bitmap!!, contentDescription = "图片消息",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.widthIn(max = 220.dp).heightIn(max = 260.dp).clip(RoundedCornerShape(12.dp))
+        )
+        failed -> Text("[图片] 加载失败", fontSize = 14.sp)
+        else -> Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(6.dp))
+            Text("[图片]", fontSize = 14.sp)
+        }
+    }
 }

@@ -1,6 +1,7 @@
 package com.lyrnox.qingliao
 
 import android.app.Application
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +44,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var chatError by mutableStateOf<String?>(null)
     var chatInput by mutableStateOf("")
     var chatSending by mutableStateOf(false)
+    var chatUploading by mutableStateOf(false)
     var chatHasMore by mutableStateOf(false)
     val chatMemberNames = mutableStateListOf<String>()
     private var chatNext: String? = null
@@ -396,6 +398,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             chatSending = false
+        }
+    }
+
+    fun sendAttachment(uri: Uri) {
+        val c = chat ?: return
+        if (chatUploading) return
+        chatUploading = true
+        chatError = null
+        viewModelScope.launch {
+            try {
+                val m = api.uploadMessage(c.roomId, uri)
+                if (m.id.isNotEmpty() && messages.none { it.id == m.id }) messages.add(m)
+                store.noteMessage(c.roomId, m.preview(), m.created, false, m.id)
+                refresh()
+            } catch (e: Exception) {
+                chatError = e.message ?: "上传失败"
+            } finally {
+                chatUploading = false
+            }
         }
     }
 
