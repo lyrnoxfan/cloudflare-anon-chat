@@ -86,6 +86,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -786,10 +788,13 @@ fun ChatScreen(vm: MainViewModel) {
     LaunchedEffect(lastId) {
         if (lastId != null && lastId != lastScrolledId) {
             lastScrolledId = lastId
+            val lastVisible = state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val nearBottom = lastVisible < 0 || lastVisible >= vm.messages.lastIndex - 1
+            val mineJustSent = vm.messages.lastOrNull()?.mine == true
             if (!didInitialScroll) {
                 state.scrollToItem(vm.messages.lastIndex)
                 didInitialScroll = true
-            } else {
+            } else if (nearBottom || mineJustSent) {
                 state.animateScrollToItem(vm.messages.lastIndex)
             }
         }
@@ -877,10 +882,10 @@ fun ChatScreen(vm: MainViewModel) {
         Column(Modifier.fillMaxSize().padding(inner)) {
             vm.chatError?.let {
                 Surface(color = colors.errorContainer, modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        it, color = colors.onErrorContainer, fontSize = 13.sp,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                    )
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(it, color = colors.onErrorContainer, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { vm.chat?.let { c2 -> vm.openChat(c2) } }) { Text("重试", color = colors.onErrorContainer) }
+                    }
                 }
             }
             if (disconnected) {
@@ -921,7 +926,9 @@ fun ChatScreen(vm: MainViewModel) {
                     val showDate = prev == null || dayKey(prev.created) != dayKey(m.created)
                     Column {
                         if (showDate) DateSeparator(m.created)
-                        ChatBubble(vm, m)
+                        val showName = prev == null || prev.nickname != m.nickname || prev.mine != m.mine ||
+                            (m.created - prev.created) > 300000L
+                        ChatBubble(vm, m, showName)
                     }
                 }
                 if (vm.chatTyping.isNotEmpty()) item(key = "typing") {
@@ -963,7 +970,7 @@ private fun DateSeparator(ts: Long) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChatBubble(vm: MainViewModel, m: ChatMessage) {
+private fun ChatBubble(vm: MainViewModel, m: ChatMessage, showName: Boolean = true) {
     val mine = m.mine
     val ctx = LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -1002,7 +1009,7 @@ private fun ChatBubble(vm: MainViewModel, m: ChatMessage) {
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start
     ) {
         Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
-            if (!mine && !m.deleted) {
+            if (!mine && !m.deleted && showName) {
                 Text(
                     m.nickname.ifBlank { "匿名" }, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                     color = avatarColor(m.nickname), modifier = Modifier.padding(start = 8.dp, bottom = 2.dp)
@@ -1417,17 +1424,26 @@ private fun MessageImage(vm: MainViewModel, m: ChatMessage) {
             if (bmp != null) bitmap = bmp.asImageBitmap() else failed = true
         } else failed = true
     }
+    var open by remember(m.id) { mutableStateOf(false) }
     when {
         bitmap != null -> Image(
             bitmap = bitmap!!, contentDescription = "图片消息",
             contentScale = ContentScale.Crop,
             modifier = Modifier.widthIn(max = 220.dp).heightIn(max = 260.dp).clip(RoundedCornerShape(12.dp))
+                .clickable { open = true }
         )
         failed -> Text("[图片] 加载失败", fontSize = 14.sp)
         else -> Row(verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
             Spacer(Modifier.width(6.dp))
             Text("[图片]", fontSize = 14.sp)
+        }
+    }
+    if (open && bitmap != null) {
+        Dialog(onDismissRequest = { open = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Box(Modifier.fillMaxSize().background(Color.Black).clickable { open = false }, contentAlignment = Alignment.Center) {
+                Image(bitmap = bitmap!!, contentDescription = "图片消息大图", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth())
+            }
         }
     }
 }

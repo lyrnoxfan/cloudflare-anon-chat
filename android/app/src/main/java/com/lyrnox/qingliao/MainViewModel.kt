@@ -99,6 +99,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun toast(s: String) { notice = s }
     fun clearNotice() { notice = null }
 
+    private fun authExpired() {
+        signedIn = false
+        closeChat()
+        toast("会话已过期，请重新输入昵称")
+    }
+
     // ------------------------------------------------ session
 
     fun signIn(name: String, done: (String?) -> Unit) {
@@ -229,6 +235,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 chatLoading = false
                 connectSocket(c.roomId)
             } catch (e: Exception) {
+                if (e is ApiException && e.code == 401) { authExpired(); return@launch }
                 if (chat?.roomId != c.roomId) return@launch
                 chatLoading = false
                 chatError = e.message ?: "加载失败"
@@ -396,6 +403,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 store.noteMessage(c.roomId, m.preview(), m.created, false, m.id)
                 refresh()
             } catch (e: Exception) {
+                if (e is ApiException && e.code == 401) { authExpired(); return@launch }
                 if (chat?.roomId == c.roomId) {
                     chatError = e.message ?: "发送失败"
                     chatInput = text
@@ -417,6 +425,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 store.noteMessage(c.roomId, m.preview(), m.created, false, m.id)
                 refresh()
             } catch (e: Exception) {
+                if (e is ApiException && e.code == 401) { authExpired(); return@launch }
                 chatError = e.message ?: "上传失败"
             } finally {
                 chatUploading = false
