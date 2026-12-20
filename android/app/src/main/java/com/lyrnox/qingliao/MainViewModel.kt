@@ -64,6 +64,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var reconnectAttempt = 0
     private var needsResync = false
     private var socketGeneration = 0
+    private val drafts = HashMap<String, String>()
     private var recorder: MediaRecorder? = null
     private var recordFile: File? = null
     private var recordTickJob: Job? = null
@@ -230,6 +231,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun openChat(c: Conversation) {
         closeChat()
         chat = c
+        chatInput = drafts[c.roomId] ?: ""
         messages.clear()
         chatNext = null
         chatHasMore = false
@@ -438,6 +440,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val m = api.sendMessage(c.roomId, text)
+                drafts.remove(c.roomId)
                 if (m.id.isNotEmpty() && messages.none { it.id == m.id }) messages.add(m)
                 store.noteMessage(c.roomId, m.preview(), m.created, false, m.id)
                 refresh()
@@ -582,6 +585,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeChat() {
+        cancelRecording()
+        chat?.let { c ->
+            if (chatInput.isNotBlank()) drafts[c.roomId] = chatInput else drafts.remove(c.roomId)
+        }
+        chatInput = ""
         reconnectJob?.cancel(); reconnectJob = null
         pingJob?.cancel(); pingJob = null
         socketGeneration++

@@ -12,8 +12,8 @@ android {
         applicationId = "com.lyrnox.qingliao"
         minSdk = 26
         targetSdk = 35
-        versionCode = 41
-        versionName = "1.1.3"
+        versionCode = 42
+        versionName = "1.1.4"
     }
 
     buildFeatures {
