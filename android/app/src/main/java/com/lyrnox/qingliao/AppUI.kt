@@ -44,6 +44,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -87,6 +89,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -905,6 +908,8 @@ fun ChatScreen(vm: MainViewModel) {
                         placeholder = { Text("说点什么…") },
                         modifier = Modifier.weight(1f),
                         maxLines = 4,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { vm.sendMessage() }),
                         shape = RoundedCornerShape(22.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = colors.surfaceContainerLow,
@@ -1490,11 +1495,11 @@ private fun MessageImage(vm: MainViewModel, m: ChatMessage) {
     var bitmap by remember(m.id) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var failed by remember(m.id) { mutableStateOf(false) }
     LaunchedEffect(m.id) {
-        val bytes = withContext(Dispatchers.IO) { vm.api.loadMedia(roomId, m.id) }
-        if (bytes != null) {
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            if (bmp != null) bitmap = bmp.asImageBitmap() else failed = true
-        } else failed = true
+        val bmp = withContext(Dispatchers.IO) {
+            val bytes = vm.api.loadMedia(roomId, m.id) ?: return@withContext null
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }
+        if (bmp != null) bitmap = bmp.asImageBitmap() else failed = true
     }
     var open by remember(m.id) { mutableStateOf(false) }
     when {
