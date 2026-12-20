@@ -1,5 +1,7 @@
 # 轻聊 Qingliao
 
+> 本仓库是「轻聊 Android 客户端」开发仓库：APK 的主战场在 [`android/`](android/)，后端（`src/`、`public/`、`migrations/`）沿用 cloudflare-anon-chat 保持不变，本仓库不改后端。
+
 免注册的匿名聊天室：输入昵称即可进入公共大厅，也可以凭口令加入私人房间。仓库包含 Cloudflare Worker、移动端优先的网页和原生 Android 客户端。
 
 > 匿名不等于端到端加密：服务端处理并保存聊天内容和媒体。昵称可以重复，不能用昵称确认对方身份。
@@ -11,6 +13,7 @@
 - 音视频：通过 Cloudflare Realtime SFU 的通话代码路径；实际使用需要配置 SFU，并按网络及设备条件验证。
 - 屏幕共享和大文件直传：同房间在线用户先确认邀请，再通过 WebRTC 传输。Android 屏幕共享为发送画面，网页可接收；屏幕共享不包含远程控制。连接建立后状态栏会显示实际选中的链路：同一局域网、NAT 穿透或服务器中继，便于确认是否走了 P2P。大文件独立于聊天附件，不进入聊天历史或 R2；断开后不支持断点续传。浏览器与 Android 的操作、支持条件和中继配置见 [实时协作说明](docs/LIVE-TOOLS.md)。
 - Android：原生 Java 与 JNI/C++ 客户端，不是 WebView 壳；源码见 [`android/`](android/) 。与网页使用各自的匿名会话。
+- Android 0.4.0 好友通讯录：Telegram 式三 Tab 首页（聊天 / 联系人 / 我的）与会话列表；好友通讯录、`QLF1.` 开头的好友码加好友。好友会话底层是普通私人房间，详见 [好友使用说明](docs/FRIENDS.md)。
 
 直传可选 P2P；TURN 中继默认关闭，需要自行配置并显式启用。实际路径、传输能力和费用取决于网络、浏览器、设备和中继服务。传输信令仍需要聊天室在线，不能把局域网直传理解为离线功能。
 
@@ -81,7 +84,7 @@ Realtime SFU 需要在 Cloudflare 创建对应应用并配置 `SFU_APP_ID`、`SF
 
 ## Android 构建
 
-当前 `android/app/build.gradle` 的版本为 0.3.4，最低 Android 8.0（API 26）；包含 `arm64-v8a` 和 `x86_64`，不包含 32 位 ABI。构建需要 JDK 17、Android SDK 35、NDK 27.2.12479018 和 CMake 3.22.1：
+当前 `android/app/build.gradle` 的版本为 0.4.0，最低 Android 8.0（API 26）；包含 `arm64-v8a` 和 `x86_64`，不包含 32 位 ABI。构建需要 JDK 17、Android SDK 35、NDK 27.2.12479018 和 CMake 3.22.1：
 
 ```bash
 cd android
@@ -105,5 +108,5 @@ pnpm test:live       # 实时协作用例；部分环境依赖见下方文档
 
 - 服务端校验私人房间口令和访问授权，限制接口频率；媒体访问需要授权。通话媒体与文件直传的转发服务仍可能处理连接元数据，不能把不写入聊天记录等同于所有服务都不留数据。
 - Cloudflare Workers、Durable Objects、D1、R2、Realtime SFU 和 TURN 的用量可能产生费用，尤其是媒体及中继流量；部署前核对 [Cloudflare 定价](https://www.cloudflare.com/plans/developer-platform/) 和相应产品的最新配额。
-- [验收清单](docs/ACCEPTANCE.md) · [部署状态](docs/DEPLOYMENT_STATUS.md) · [安全说明](SECURITY.md) · [贡献指南](CONTRIBUTING.md)
+- [验收清单](docs/ACCEPTANCE.md) · [部署状态](docs/DEPLOYMENT_STATUS.md) · [安全说明](SECURITY.md) · [贡献指南](CONTRIBUTING.md) · [好友使用说明](docs/FRIENDS.md)
 - 许可条款见 [LICENSE](LICENSE)。
