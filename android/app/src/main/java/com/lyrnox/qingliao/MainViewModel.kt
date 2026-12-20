@@ -119,6 +119,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun signOut() {
+        api.clearAuth()
+        store.setIdentity("")
+        closeChat()
+        pendingJoinRoom = null
+        signedIn = false
+        toast("已退出当前身份")
+    }
+
     fun saveNickname(name: String, done: (String?) -> Unit) {
         viewModelScope.launch {
             try {

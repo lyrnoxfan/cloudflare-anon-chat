@@ -375,6 +375,7 @@ fun HomeScreen(vm: MainViewModel) {
         "nickname" -> NicknameDialog(vm) { dialog = "" }
         "archived" -> ArchivedDialog(vm) { dialog = "" }
         "about" -> AboutDialog { dialog = "" }
+        "signOut" -> SignOutDialog(vm) { dialog = "" }
         else -> if (dialog.startsWith("noteFor:")) NoteDialog(vm, dialog.removePrefix("noteFor:")) { dialog = "" }
     }
 }
@@ -693,6 +694,7 @@ fun ContactsTab(vm: MainViewModel, onDialog: (String) -> Unit) {
 @Composable
 fun MeTab(vm: MainViewModel, onDialog: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val ctx = LocalContext.current
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp)) {
         Surface(
             shape = RoundedCornerShape(28.dp),
@@ -711,8 +713,13 @@ fun MeTab(vm: MainViewModel, onDialog: (String) -> Unit) {
                 Text(vm.nickname.ifBlank { "未设置昵称" }, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "ID #" + vm.identity.take(8).ifEmpty { "--------" }, fontSize = 12.sp,
-                    color = colors.onSurfaceVariant
+                    "ID #" + vm.identity.take(8).ifEmpty { "--------" } + "  ·  点击复制", fontSize = 12.sp,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                        val id = "ID #" + vm.identity.take(8).ifEmpty { "--------" }
+                        copyToClipboard(ctx, "轻聊 ID", id)
+                        vm.toast("已复制 ID")
+                    }.padding(horizontal = 8.dp, vertical = 4.dp)
                 )
             }
         }
@@ -735,6 +742,7 @@ fun MeTab(vm: MainViewModel, onDialog: (String) -> Unit) {
                 MeRow("🎫", "我的好友码") { onDialog("myCode") }
                 MeRow("🗂️", "归档会话") { onDialog("archived") }
                 MeRow("✅", "全部标为已读") { vm.markAllRead() }
+                MeRow("🔄", "切换身份") { onDialog("signOut") }
                 MeRow("ℹ️", "关于轻聊 " + BuildConfig.VERSION_NAME, showDivider = false) { onDialog("about") }
             }
         }
@@ -1461,4 +1469,18 @@ private fun MessageImage(vm: MainViewModel, m: ChatMessage) {
             }
         }
     }
+}
+
+
+@Composable
+fun SignOutDialog(vm: MainViewModel, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("切换身份") },
+        text = { Text("退出当前匿名身份并回到欢迎页？本地会话和好友通讯录会保留。") },
+        confirmButton = {
+            TextButton(onClick = { vm.signOut(); onClose() }) { Text("切换身份", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("取消") } }
+    )
 }

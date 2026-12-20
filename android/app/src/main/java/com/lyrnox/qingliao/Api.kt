@@ -61,6 +61,12 @@ class QingliaoApi(context: Context) {
         })
         .build()
 
+    /** 清除本地会话 cookie（切换身份）。 */
+    fun clearAuth() {
+        cookies.clear()
+        prefs.edit().remove("cookie").apply()
+    }
+
     private fun api(method: String, path: String, body: JSONObject? = null): JSONObject {
         val b = Request.Builder().url(BASE + path).header("Origin", BASE)
         if (body != null) b.post(body.toString().toRequestBody(JSON))
