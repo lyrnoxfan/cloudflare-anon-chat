@@ -391,6 +391,7 @@ fun HomeScreen(vm: MainViewModel) {
         "about" -> AboutDialog { dialog = "" }
         "signOut" -> SignOutDialog(vm) { dialog = "" }
         "theme" -> ThemeDialog(vm) { dialog = "" }
+        "clearRooms" -> ClearRoomsDialog(vm) { dialog = "" }
         else -> if (dialog.startsWith("noteFor:")) NoteDialog(vm, dialog.removePrefix("noteFor:")) { dialog = "" }
     }
 }
@@ -760,6 +761,7 @@ fun MeTab(vm: MainViewModel, onDialog: (String) -> Unit) {
                 MeRow("🎫", "我的好友码") { onDialog("myCode") }
                 MeRow("🗂️", "归档会话") { onDialog("archived") }
                 MeRow("✅", "全部标为已读") { vm.markAllRead() }
+                MeRow("🧹", "清理本地房间") { onDialog("clearRooms") }
                 MeRow("🎨", "外观 · " + themeLabel(vm.themeMode)) { onDialog("theme") }
                 MeRow("🔄", "切换身份") { onDialog("signOut") }
                 MeRow("ℹ️", "关于轻聊 " + BuildConfig.VERSION_NAME, showDivider = false) { onDialog("about") }
@@ -1654,5 +1656,21 @@ fun ThemeDialog(vm: MainViewModel, onClose: () -> Unit) {
             }
         },
         confirmButton = { TextButton(onClick = onClose) { Text("关闭") } }
+    )
+}
+
+
+@Composable
+fun ClearRoomsDialog(vm: MainViewModel, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("清理本地房间") },
+        text = { Text("从本机会话列表移除所有私人房间记录（好友通讯录保留），不会删除服务器上的消息。") },
+        confirmButton = {
+            TextButton(onClick = { vm.clearLocalRooms(); vm.toast("已清理本地房间"); onClose() }) {
+                Text("清理", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("取消") } }
     )
 }
