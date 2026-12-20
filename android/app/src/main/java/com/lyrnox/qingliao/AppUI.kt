@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.media.MediaPlayer
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -1070,6 +1071,9 @@ private fun ChatBubble(vm: MainViewModel, m: ChatMessage, showName: Boolean = tr
         m.kind == "text" || m.kind == "system" -> m.text
         else -> m.preview()
     }
+    val link = remember(body) {
+        Regex("https?://[\\w\\-._~:/?#\\[\\]@!$&'()*+,;=%]+").find(body)?.value
+    }
     if (m.kind == "system" && !m.deleted) {
         Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
             Surface(shape = RoundedCornerShape(12.dp), color = colors.surfaceVariant.copy(alpha = 0.7f)) {
@@ -1115,6 +1119,24 @@ private fun ChatBubble(vm: MainViewModel, m: ChatMessage, showName: Boolean = tr
                     )
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (!m.deleted && link != null) {
+                        DropdownMenuItem(
+                            text = { Text("打开链接") },
+                            onClick = {
+                                menu = false
+                                try { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
+                                catch (_: Exception) { vm.toast("没有可打开链接的应用") }
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("复制链接") },
+                            onClick = {
+                                menu = false
+                                copyToClipboard(ctx, "轻聊链接", link)
+                                vm.toast("已复制链接")
+                            }
+                        )
+                    }
                     if (!m.deleted && body.isNotBlank()) {
                         DropdownMenuItem(
                             text = { Text("复制文字") },
