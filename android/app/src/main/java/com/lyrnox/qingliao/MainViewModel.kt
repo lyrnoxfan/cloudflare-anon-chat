@@ -1,9 +1,12 @@
 package com.lyrnox.qingliao
 
 import android.app.Application
+import android.content.ContentValues
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -548,11 +551,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val base = (if (m.filename.isNotBlank()) m.filename else "qingliao-${m.id}")
                     .replace('/', '_').replace('\\', '_').take(80)
                 val app = getApplication<Application>()
-                val dir = app.getExternalFilesDir("downloads") ?: app.filesDir
-                if (!dir.exists()) dir.mkdirs()
-                val f = File(dir, base)
-                f.writeBytes(bytes)
-                toast("已保存到 ${f.absolutePath}")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, base)
+                        put(MediaStore.MediaColumns.MIME_TYPE, m.mime.ifBlank { "application/octet-stream" })
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Qingliao")
+                    }
+                    val uri = app.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: throw Exception("无法创建文件")
+                    val out = app.contentResolver.openOutputStream(uri) ?: throw Exception("无法写入文件")
+                    out.use { it.write(bytes) }
+                    toast("已保存到 下载/Qingliao/$base")
+                } else {
+                    val dir = app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: app.filesDir
+                    if (!dir.exists()) dir.mkdirs()
+                    val f = File(dir, base)
+                    f.writeBytes(bytes)
+                    toast("已保存到 ${f.absolutePath}")
+                }
             } catch (e: Exception) { chatError = e.message ?: "下载失败" }
         }
     }
