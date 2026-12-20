@@ -3,6 +3,7 @@ package com.lyrnox.qingliao
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -1229,6 +1230,7 @@ private fun ChatSearchDialog(vm: MainViewModel, onClose: () -> Unit) {
 
 @Composable
 fun AddFriendDialog(vm: MainViewModel, onClose: () -> Unit) {
+    val ctx = LocalContext.current
     var text by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -1245,6 +1247,11 @@ fun AddFriendDialog(vm: MainViewModel, onClose: () -> Unit) {
                     shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()
                 )
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
+                TextButton(onClick = {
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
+                    if (clip.isNotBlank()) { text = clip; error = null } else error = "剪贴板为空"
+                }) { Text("从剪贴板粘贴") }
             }
         },
         confirmButton = {
@@ -1280,10 +1287,19 @@ fun MyCodeDialog(vm: MainViewModel, onClose: () -> Unit) {
                             .background(colors.surfaceContainerHigh).padding(10.dp)
                     )
                     Spacer(Modifier.height(4.dp))
-                    TextButton(onClick = {
-                        copyToClipboard(ctx, "轻聊好友码", code!!)
-                        vm.toast("已复制好友码")
-                    }) { Text("复制好友码") }
+                    Row {
+                        TextButton(onClick = {
+                            copyToClipboard(ctx, "轻聊好友码", code!!)
+                            vm.toast("已复制好友码")
+                        }) { Text("复制好友码") }
+                        TextButton(onClick = {
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, "加我轻聊好友，好友码：${code}")
+                            }
+                            ctx.startActivity(Intent.createChooser(send, "分享好友码"))
+                        }) { Text("分享") }
+                    }
                 }
             }
         },
