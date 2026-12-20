@@ -15,7 +15,7 @@
 - 音视频：通过 Cloudflare Realtime SFU 的通话代码路径；实际使用需要配置 SFU，并按网络及设备条件验证。
 - 屏幕共享和大文件直传：同房间在线用户先确认邀请，再通过 WebRTC 传输。Android 屏幕共享为发送画面，网页可接收；屏幕共享不包含远程控制。连接建立后状态栏会显示实际选中的链路：同一局域网、NAT 穿透或服务器中继，便于确认是否走了 P2P。大文件独立于聊天附件，不进入聊天历史或 R2；断开后不支持断点续传。浏览器与 Android 的操作、支持条件和中继配置见 [实时协作说明](docs/LIVE-TOOLS.md)。
 - Android：原生 Java 与 JNI/C++ 客户端，不是 WebView 壳；源码见 [`android/`](android/) 。与网页使用各自的匿名会话。
-- Android 0.4.0 好友通讯录：Telegram 式三 Tab 首页（聊天 / 联系人 / 我的）与会话列表；好友通讯录、`QLF1.` 开头的好友码加好友。好友会话底层是普通私人房间，详见 [好友使用说明](docs/FRIENDS.md)。
+- Android 0.5.0 好友通讯录：Telegram 式三 Tab 首页（聊天 / 联系人 / 我的）与会话列表；好友通讯录、`QLF1.` 开头的好友码加好友。好友会话底层是普通私人房间，详见 [好友使用说明](docs/FRIENDS.md)。
 
 直传可选 P2P；TURN 中继默认关闭，需要自行配置并显式启用。实际路径、传输能力和费用取决于网络、浏览器、设备和中继服务。传输信令仍需要聊天室在线，不能把局域网直传理解为离线功能。
 
@@ -86,7 +86,7 @@ Realtime SFU 需要在 Cloudflare 创建对应应用并配置 `SFU_APP_ID`、`SF
 
 ## Android 构建
 
-当前 `android/app/build.gradle` 的版本为 0.4.0，最低 Android 8.0（API 26）；包含 `arm64-v8a` 和 `x86_64`，不包含 32 位 ABI。构建需要 JDK 17、Android SDK 35、NDK 27.2.12479018 和 CMake 3.22.1：
+当前 `android/app/build.gradle` 的版本为 0.5.0，最低 Android 8.0（API 26）；包含 `arm64-v8a` 和 `x86_64`，不包含 32 位 ABI。构建需要 JDK 17、Android SDK 35、NDK 27.2.12479018 和 CMake 3.22.1：
 
 ```bash
 cd android

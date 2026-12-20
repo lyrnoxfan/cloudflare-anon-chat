@@ -43,22 +43,40 @@ public final class MainActivity extends Activity {
     } else content.setFitsSystemWindows(true);
     setContentView(content);
     if (state == null) {
-      getFragmentManager().beginTransaction().replace(CONTENT, new HomeFragment(), HOME_TAG).commit();
+      showHome();
       if (getIntent() != null && getIntent().getData() != null) forwardLink(getIntent());
     }
   }
 
   void openConversation(String roomId, String roomName, String password) {
+    ChatFragment current = (ChatFragment) getFragmentManager().findFragmentByTag(CHAT_TAG);
+    if (current != null && !current.isRemoving()
+        && sameConversation(current, roomId, roomName, password)) return;
     ChatFragment chat = ChatFragment.newInstance(roomId, roomName, password);
     getFragmentManager()
         .beginTransaction()
         .replace(CONTENT, chat, CHAT_TAG)
-        .addToBackStack("chat")
-        .commit();
+        .commitNow();
   }
 
   void showHome() {
-    if (getFragmentManager().getBackStackEntryCount() > 0) getFragmentManager().popBackStack();
+    if (getFragmentManager().findFragmentById(CONTENT) instanceof HomeFragment) return;
+    getFragmentManager()
+        .beginTransaction()
+        .replace(CONTENT, new HomeFragment(), HOME_TAG)
+        .commitNow();
+  }
+
+  private static boolean sameConversation(
+      ChatFragment chat, String roomId, String roomName, String password) {
+    Bundle args = chat.getArguments();
+    if (args == null) return false;
+    String expectedRoom = roomId == null ? "lobby" : roomId;
+    String expectedName = roomName == null ? "公共大厅" : roomName;
+    String expectedPassword = password == null ? "" : password;
+    return expectedRoom.equals(args.getString("room", "lobby"))
+        && expectedName.equals(args.getString("roomName", "公共大厅"))
+        && expectedPassword.equals(args.getString("roomPassword", ""));
   }
 
   @Override
@@ -70,12 +88,11 @@ public final class MainActivity extends Activity {
 
   private void forwardLink(Intent intent) {
     ChatFragment chat = (ChatFragment) getFragmentManager().findFragmentByTag(CHAT_TAG);
-    if (chat != null) {
+    if (chat != null && !chat.isRemoving()) {
       chat.handleLink(intent);
       return;
     }
     openConversation("lobby", "公共大厅", "");
-    getFragmentManager().executePendingTransactions();
     chat = (ChatFragment) getFragmentManager().findFragmentByTag(CHAT_TAG);
     if (chat != null) chat.handleLink(intent);
   }
@@ -83,9 +100,9 @@ public final class MainActivity extends Activity {
   @Override
   public void onBackPressed() {
     ChatFragment chat = (ChatFragment) getFragmentManager().findFragmentByTag(CHAT_TAG);
-    if (chat != null && chat.back()) return;
-    if (getFragmentManager().getBackStackEntryCount() > 0) {
-      getFragmentManager().popBackStack();
+    if (chat != null) {
+      chat.back();
+      showHome();
       return;
     }
     super.onBackPressed();

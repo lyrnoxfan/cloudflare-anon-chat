@@ -402,7 +402,7 @@ public final class ChatFragment extends Fragment {
     Button backButton = iconButton("‹", "返回聊天列表", this::goHome);
     backButton.setTextSize(31);
     header.addView(backButton, new LinearLayout.LayoutParams(dp(44), dp(44)));
-    headerAvatar = messageAvatar(nickname, "", "我");
+    headerAvatar = messageAvatar(roomName, room, "房间");
     headerAvatar.setTextSize(15);
     LinearLayout.LayoutParams headerAvatarParams = new LinearLayout.LayoutParams(dp(36), dp(36));
     headerAvatarParams.setMarginEnd(dp(8));
@@ -2128,11 +2128,18 @@ public final class ChatFragment extends Fragment {
     return "[消息]";
   }
 
-  private void noteMessage(JSONObject message) {
+  private void noteMessage(JSONObject message, boolean live) {
     if (message == null || getActivity() == null) return;
-    ConversationStore.get(getActivity())
-        .noteMessage(room, messagePreview(message), message.optLong("created"),
-            !message.optBoolean("mine"));
+    String preview = messagePreview(message);
+    long at = message.optLong("created");
+    String id = message.optString("id", "");
+    if (live) {
+      ConversationStore.get(getActivity())
+          .noteMessage(room, preview, at, !message.optBoolean("mine"), id);
+    } else {
+      // 历史消息只回填预览/时间，绝不产生未读（0.4.0 的已读错乱根因）。
+      ConversationStore.get(getActivity()).updatePreview(room, preview, at, id);
+    }
   }
 
   private void showMembers() {
@@ -2351,7 +2358,7 @@ public final class ChatFragment extends Fragment {
                             && !isNearBottom();
                         core.run("event", "event", event);
                         if ("message".equals(event.optString("type")) && incoming != null)
-                          noteMessage(incoming);
+                          noteMessage(incoming, true);
                         if ("call-changed".equals(event.optString("type"))) refreshCallState();
                         refreshSnapshot(true);
                         if (showUnread && unread != null) unread.setVisibility(View.VISIBLE);
@@ -2429,7 +2436,7 @@ public final class ChatFragment extends Fragment {
           core.run("history", "messages", j.getJSONArray("messages"));
           if (!more) {
             JSONArray rows = j.getJSONArray("messages");
-            for (int i = 0; i < rows.length(); i++) noteMessage(rows.optJSONObject(i));
+            for (int i = 0; i < rows.length(); i++) noteMessage(rows.optJSONObject(i), false);
           }
           next = j.isNull("next") ? null : j.getString("next");
           refreshSnapshot(!more);
@@ -2452,7 +2459,7 @@ public final class ChatFragment extends Fragment {
           JSONObject j = (JSONObject) value;
           JSONArray rows = j.getJSONArray("messages");
           core.run("history", "messages", rows);
-          for (int i = 0; i < rows.length(); i++) noteMessage(rows.optJSONObject(i));
+          for (int i = 0; i < rows.length(); i++) noteMessage(rows.optJSONObject(i), false);
           refreshSnapshot(true);
           String more = j.isNull("next") ? null : j.getString("next");
           boolean found = end == null;
@@ -2512,10 +2519,12 @@ public final class ChatFragment extends Fragment {
 
   private void render(boolean follow) {
     if (root == null) return;
-    if (getActivity() != null) ConversationStore.get(getActivity()).markRead(room);
-    if (headerAvatar != null) headerAvatar.setText(firstCodePoint(nickname));
-    updateSessionGate();
     boolean bottom = list.getCount() == 0 || list.getLastVisiblePosition() >= list.getCount() - 2;
+    // 只有当前 truly 在聊天页且接近底部才标已读，避免首页刷一下就把未读清掉。
+    if (getActivity() != null && started && bottom && isAdded() && isVisible())
+      ConversationStore.get(getActivity()).markRead(room);
+    if (headerAvatar != null) headerAvatar.setText(firstCodePoint(roomName));
+    updateSessionGate();
     heading.setText(roomName);
     subtitle.setText(members.length() + " 人在线");
     subtitle.setContentDescription(

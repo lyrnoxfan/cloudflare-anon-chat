@@ -295,8 +295,18 @@ final class ChatNet implements Closeable {
 
   @Override
   public void close() {
-    client.dispatcher().cancelAll();
-    client.connectionPool().evictAll();
-    client.dispatcher().executorService().shutdown();
+    // connectionPool().evictAll() closes sockets and performs network I/O; Fragment.onDestroy
+    // runs on the main thread, so evicting there throws NetworkOnMainThreadException (seen in 0.4.0).
+    try { client.dispatcher().cancelAll(); } catch (Throwable ignored) {}
+    try { client.dispatcher().executorService().shutdown(); } catch (Throwable ignored) {}
+    try {
+      if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+        Thread t = new Thread(() -> { try { client.connectionPool().evictAll(); } catch (Throwable ignored) {} }, "chatnet-close");
+        t.setDaemon(true);
+        t.start();
+      } else {
+        client.connectionPool().evictAll();
+      }
+    } catch (Throwable ignored) {}
   }
 }

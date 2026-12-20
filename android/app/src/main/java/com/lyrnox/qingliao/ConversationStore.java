@@ -50,12 +50,16 @@ final class ConversationStore {
     long addedAt, lastAt;
     String lastText;
     int unread;
+    boolean pinned, muted, archived;
+    String lastMessageId;
   }
 
   static final class Chat {
     String roomId, name, kind, preview, password;
     long time;
     int unread;
+    boolean pinned, muted, archived;
+    String lastMessageId;
   }
 
   synchronized String nickname() {
@@ -137,6 +141,10 @@ final class ConversationStore {
       put(f, "lastAt", now);
       put(f, "lastText", "");
       put(f, "unread", 0);
+      put(f, "pinned", false);
+      put(f, "muted", false);
+      put(f, "archived", false);
+      put(f, "lastMessageId", "");
       list.put(f);
       write(state);
       return toFriend(f);
@@ -165,6 +173,14 @@ final class ConversationStore {
   }
 
   synchronized List<Chat> chats() {
+    return chats(false);
+  }
+
+  synchronized List<Chat> archivedChats() {
+    return chats(true);
+  }
+
+  private List<Chat> chats(boolean archivedMode) {
     JSONObject state = read();
     List<Chat> out = new ArrayList<>();
 
@@ -177,7 +193,8 @@ final class ConversationStore {
     lobby.password = "";
     lobby.time = number(state, "lobbyAt");
     lobby.unread = 0;
-    out.add(lobby);
+    lobby.lastMessageId = text(state, "lobbyLastMessageId");
+    if (!archivedMode) out.add(lobby);
 
     LinkedHashMap<String, Chat> rest = new LinkedHashMap<>();
     JSONArray friends = state.optJSONArray("friends");
@@ -187,6 +204,7 @@ final class ConversationStore {
         if (o == null) continue;
         Friend f = toFriend(o);
         if (f.roomId.isEmpty() || LOBBY_ID.equals(f.roomId) || rest.containsKey(f.roomId)) continue;
+        if (f.archived != archivedMode) continue;
         Chat c = new Chat();
         c.roomId = f.roomId;
         c.name = f.note == null || f.note.trim().isEmpty() ? f.name : f.note;
@@ -195,6 +213,10 @@ final class ConversationStore {
         c.password = f.password;
         c.time = f.lastAt;
         c.unread = f.unread;
+        c.pinned = f.pinned;
+        c.muted = f.muted;
+        c.archived = f.archived;
+        c.lastMessageId = f.lastMessageId;
         rest.put(c.roomId, c);
       }
     }
@@ -205,6 +227,8 @@ final class ConversationStore {
         if (o == null) continue;
         String id = text(o, "roomId");
         if (id.isEmpty() || LOBBY_ID.equals(id) || rest.containsKey(id)) continue;
+        boolean isArchived = flag(o, "archived");
+        if (isArchived != archivedMode) continue;
         Chat c = new Chat();
         c.roomId = id;
         c.name = text(o, "name");
@@ -213,6 +237,10 @@ final class ConversationStore {
         c.password = text(o, "password");
         c.time = number(o, "lastAt");
         c.unread = unread(o);
+        c.pinned = flag(o, "pinned");
+        c.muted = flag(o, "muted");
+        c.archived = isArchived;
+        c.lastMessageId = text(o, "lastMessageId");
         rest.put(id, c);
       }
     }
@@ -222,6 +250,7 @@ final class ConversationStore {
         new Comparator<Chat>() {
           @Override
           public int compare(Chat a, Chat b) {
+            if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
             if (a.time != b.time) return a.time > b.time ? -1 : 1;
             int byName = safe(a.name).compareTo(safe(b.name));
             return byName != 0 ? byName : safe(a.roomId).compareTo(safe(b.roomId));
@@ -255,6 +284,10 @@ final class ConversationStore {
       put(room, "lastText", "");
       put(room, "lastAt", 0L);
       put(room, "unread", 0);
+      put(room, "pinned", false);
+      put(room, "muted", false);
+      put(room, "archived", false);
+      put(room, "lastMessageId", "");
       rooms.put(room);
     } else {
       if (name != null) put(room, "name", name);
@@ -264,12 +297,33 @@ final class ConversationStore {
   }
 
   synchronized void noteMessage(String roomId, String preview, long at, boolean incoming) {
+    noteMessage(roomId, preview, at, incoming, null);
+  }
+
+  /** 实时消息：同一 messageId 只记一次；旧于当前预览的消息不覆盖。 */
+  synchronized void noteMessage(String roomId, String preview, long at, boolean incoming, String messageId) {
+    applyMessage(roomId, preview, at, incoming, messageId, true);
+  }
+
+  /** 历史/回填：只更新预览与时间，绝不增加未读。 */
+  synchronized void updatePreview(String roomId, String preview, long at, String messageId) {
+    applyMessage(roomId, preview, at, false, messageId, false);
+  }
+
+  private void applyMessage(String roomId, String preview, long at, boolean incoming,
+      String messageId, boolean countUnread) {
     if (roomId == null) return;
     JSONObject state = read();
     String value = preview == null ? "" : preview;
+    String mid = messageId == null ? "" : messageId;
     if (LOBBY_ID.equals(roomId)) {
+      String oldId = text(state, "lobbyLastMessageId");
+      if (!mid.isEmpty() && mid.equals(oldId)) return;
+      long oldAt = number(state, "lobbyAt");
+      if (at < oldAt) return;
       put(state, "lobbyPreview", value);
       put(state, "lobbyAt", at);
+      if (!mid.isEmpty()) put(state, "lobbyLastMessageId", mid);
       write(state);
       return;
     }
@@ -292,9 +346,71 @@ final class ConversationStore {
         rooms.put(record);
       }
     }
+    String oldId = text(record, "lastMessageId");
+    if (!mid.isEmpty() && mid.equals(oldId)) return;
+    long oldAt = number(record, "lastAt");
+    if (at < oldAt) return;
     put(record, "lastText", value);
     put(record, "lastAt", at);
-    if (incoming) put(record, "unread", unread(record) + 1);
+    if (!mid.isEmpty()) put(record, "lastMessageId", mid);
+    if (countUnread && incoming) put(record, "unread", unread(record) + 1);
+    write(state);
+  }
+
+  private JSONObject record(JSONObject state, String roomId) {
+    JSONObject f = find(state.optJSONArray("friends"), roomId);
+    if (f != null) return f;
+    return find(state.optJSONArray("rooms"), roomId);
+  }
+
+  synchronized void setPinned(String roomId, boolean value) {
+    JSONObject state = read();
+    JSONObject r = record(state, roomId);
+    if (r == null) return;
+    put(r, "pinned", value);
+    write(state);
+  }
+
+  synchronized void setArchived(String roomId, boolean value) {
+    JSONObject state = read();
+    JSONObject r = record(state, roomId);
+    if (r == null) return;
+    put(r, "archived", value);
+    write(state);
+  }
+
+  synchronized void setMuted(String roomId, boolean value) {
+    JSONObject state = read();
+    JSONObject r = record(state, roomId);
+    if (r == null) return;
+    put(r, "muted", value);
+    write(state);
+  }
+
+  synchronized int friendCount() {
+    JSONArray list = read().optJSONArray("friends");
+    return list == null ? 0 : list.length();
+  }
+
+  synchronized String ownFriendRoomId() { return text(read(), "ownFriendRoomId"); }
+  synchronized String ownFriendPassword() { return text(read(), "ownFriendPassword"); }
+  synchronized String ownFriendCode() { return text(read(), "ownFriendCode"); }
+
+  synchronized void setOwnFriendCode(String roomId, String name, String password) {
+    JSONObject state = read();
+    put(state, "ownFriendRoomId", roomId == null ? "" : roomId);
+    put(state, "ownFriendName", name == null ? "" : name);
+    put(state, "ownFriendPassword", password == null ? "" : password);
+    put(state, "ownFriendCode", FriendCode.encode(roomId, name, password));
+    write(state);
+  }
+
+  synchronized void clearOwnFriendCode() {
+    JSONObject state = read();
+    put(state, "ownFriendRoomId", "");
+    put(state, "ownFriendName", "");
+    put(state, "ownFriendPassword", "");
+    put(state, "ownFriendCode", "");
     write(state);
   }
 
@@ -359,6 +475,41 @@ final class ConversationStore {
     write(state);
   }
 
+  /** 0.4.0 的「我的好友码」每点一次新建一个同名好友房；升级到 0.5.0 后清理这些历史重复。 */
+  synchronized void repairLegacyFriendRooms() {
+    JSONObject state = read();
+    JSONArray rooms = state.optJSONArray("rooms");
+    if (rooms == null || rooms.length() == 0) return;
+    String own = text(state, "ownFriendRoomId");
+    JSONObject chosen = own.isEmpty() ? null : find(rooms, own);
+    if (chosen == null) {
+      for (int i = rooms.length() - 1; i >= 0; i--) {
+        JSONObject o = rooms.optJSONObject(i);
+        if (o == null) continue;
+        String n = text(o, "name");
+        if (n.endsWith("的好友房") && !text(o, "password").isEmpty()) { chosen = o; break; }
+      }
+    }
+    if (chosen == null) return;
+    String id = text(chosen, "roomId"), name = text(chosen, "name"), pwd = text(chosen, "password");
+    if (text(state, "ownFriendCode").isEmpty() && !id.isEmpty()) {
+      put(state, "ownFriendRoomId", id);
+      put(state, "ownFriendName", name);
+      put(state, "ownFriendPassword", pwd);
+      put(state, "ownFriendCode", FriendCode.encode(id, name, pwd));
+    }
+    JSONArray keep = new JSONArray();
+    for (int i = 0; i < rooms.length(); i++) {
+      JSONObject o = rooms.optJSONObject(i);
+      if (o == null) continue;
+      boolean same = o == chosen || id.equals(text(o, "roomId"));
+      boolean isOwnRoomName = text(o, "name").endsWith("的好友房");
+      if (same || !isOwnRoomName) keep.put(o);
+    }
+    put(state, "rooms", keep);
+    write(state);
+  }
+
   private JSONObject read() {
     String raw = null;
     try {
@@ -398,6 +549,10 @@ final class ConversationStore {
     f.lastAt = number(o, "lastAt");
     f.lastText = text(o, "lastText");
     f.unread = unread(o);
+    f.pinned = flag(o, "pinned");
+    f.muted = flag(o, "muted");
+    f.archived = flag(o, "archived");
+    f.lastMessageId = text(o, "lastMessageId");
     return f;
   }
 
@@ -443,6 +598,10 @@ final class ConversationStore {
     long value = number(o, "unread");
     if (value <= 0) return 0;
     return value > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) value;
+  }
+
+  private static boolean flag(JSONObject o, String key) {
+    return o != null && o.optBoolean(key, false);
   }
 
   private static String safe(String value) {
