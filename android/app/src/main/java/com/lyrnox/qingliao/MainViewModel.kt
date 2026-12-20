@@ -33,6 +33,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var query by mutableStateOf("")
     var notice by mutableStateOf<String?>(null)
     var signedIn by mutableStateOf(store.nickname().isNotBlank())
+    var pendingJoinRoom by mutableStateOf<String?>(null)
 
     // 聊天页
     var chat by mutableStateOf<Conversation?>(null)
@@ -78,7 +79,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         signedIn = false
                     }
                 }
-            } catch (_: Exception) { signedIn = false }
+            } catch (_: Exception) {
+                // 离线时保留本地昵称对应的已登录状态，先展示缓存的会话；网络恢复后可继续用。
+                signedIn = store.nickname().isNotBlank()
+            }
             store.repairLegacyFriendRooms()
             refresh()
         }

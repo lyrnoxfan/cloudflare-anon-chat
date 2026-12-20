@@ -216,6 +216,10 @@ fun QingliaoApp(vm: MainViewModel = viewModel()) {
             HomeScreen(vm)
         }
     }
+    val pending = vm.pendingJoinRoom
+    if (vm.signedIn && pending != null) {
+        JoinRoomDialog(vm, initialId = pending) { vm.pendingJoinRoom = null }
+    }
 }
 
 @Composable
@@ -1307,8 +1311,8 @@ fun CreateRoomDialog(vm: MainViewModel, onClose: () -> Unit) {
 }
 
 @Composable
-fun JoinRoomDialog(vm: MainViewModel, onClose: () -> Unit) {
-    var id by remember { mutableStateOf("") }
+fun JoinRoomDialog(vm: MainViewModel, initialId: String = "", onClose: () -> Unit) {
+    var id by remember { mutableStateOf(initialId) }
     var password by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(
