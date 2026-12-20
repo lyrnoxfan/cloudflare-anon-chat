@@ -1,0 +1,78 @@
+name: Android release APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: GitHub release tag
+        required: true
+        default: android-v0.4.0
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: JDK 17
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+        with:
+          distribution: temurin
+          java-version: '17.0.14+7'
+
+      - name: Install Android toolchain
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+
+      - name: Build debug APK
+        working-directory: android
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+
+      - name: Verify and package
+        run: |
+          set -euo pipefail
+          cd android
+          sha=$(git rev-parse --short=7 HEAD)
+          out="qingliao-android-0.4.0-debug-${sha}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$out"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$out" > signature.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$out" > apk-manifest.txt
+          sha256sum "$out" > SHA256SUMS.txt
+          git rev-parse HEAD > source-commit.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          cd android
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" qingliao-android-0.4.0-debug-*.apk SHA256SUMS.txt signature.txt apk-manifest.txt source-commit.txt --clobber
+          else
+            gh release create "$TAG" qingliao-android-0.4.0-debug-*.apk SHA256SUMS.txt signature.txt apk-manifest.txt source-commit.txt \
+              --title '轻聊 Android 0.4.0' --notes-file releases/0.4.0/README.md
+          fi
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qingliao-android-0.4.0
+          path: |
+            android/qingliao-android-0.4.0-debug-*.apk
+            android/SHA256SUMS.txt
+            android/signature.txt
+            android/apk-manifest.txt
+            android/source-commit.txt
+          if-no-files-found: error
+          retention-days: 7
