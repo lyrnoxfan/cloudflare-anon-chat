@@ -1,0 +1,31 @@
+import http from 'node:http';
+import {readFile,writeFile,mkdir,mkdtemp,rm} from 'node:fs/promises';
+import {randomBytes,createHash} from 'node:crypto';
+import {join,resolve} from 'node:path';
+import {tmpdir} from 'node:os';
+import {chromium} from 'playwright';
+const root=resolve(process.env.PRODUCT_DIR||'public'),out=resolve(process.env.OUT),role=process.env.ROLE,port=Number(process.env.PORT||8897);
+await mkdir(out,{recursive:true});
+const hash=x=>createHash('sha256').update(x).digest('hex');
+const prod={};for(const f of ['live.js','identity.js'])prod[f]=await readFile(join(root,f));
+await writeFile(join(out,'product-hashes.json'),JSON.stringify(Object.fromEntries(Object.entries(prod).map(([k,v])=>[k,hash(v)])),null,2));
+const ids=['liveScreenMenu','liveFileMenu','liveStart','liveAccept','liveSave','liveCancel','moreToggle','liveCapture'];
+const html=`<!doctype html><meta charset="utf-8"><title>Isolated cross-host LiveTools test</title><div id="roomMore"></div><div id="liveStatus"></div><div id="liveTitle"></div><dialog id="liveDialog"><div id="liveSetup"><select id="livePeer"></select><select id="liveMode"><option value="direct">direct</option><option id="liveRelayOption" value="relay">relay</option></select><label id="liveFileLabel"><input id="liveFile" type="file"></label></div>${ids.map(id=>`<button id="${id}">${id}</button>`).join('')}<video id="liveVideo"></video></dialog><script type="module">import {LiveTools} from '/live.js';window.queue=[];window.pcs=[];window.networkTrace=[];const Native=RTCPeerConnection;window.RTCPeerConnection=class extends Native{constructor(c){super(c);pcs.push(this);for(const event of ["connectionstatechange","iceconnectionstatechange","icegatheringstatechange"]){this.addEventListener(event,()=>{const row={at:Date.now(),event,connectionState:this.connectionState,iceState:this.iceConnectionState,gather:this.iceGatheringState};networkTrace.push(row);this.getStats().then(stats=>{row.stats=[...stats.values()].filter(v=>["local-candidate","remote-candidate","candidate-pair","transport","data-channel"].includes(v.type))})})}}};window.live=new LiveTools({send:v=>queue.push({...v,from:'${role}'}),post:()=>{throw Error('relay not configured')}});live.ready({livePeer:'${role}',liveRelay:false,liveLease:600000});live.presence([{id:'${role==='sender'?'receiver':'sender'}',peer:'${role==='sender'?'receiver':'sender'}',nickname:'independent VM'}],'${role}');window.showSaveFilePicker=async({suggestedName})=>(await navigator.storage.getDirectory()).getFileHandle(suggestedName,{create:true});window.ready=true;</script>`;
+let context,page,profile,closing=false;const errors=[];
+async function snapshot(){return page.evaluate(async()=>{const pc=pcs.at(-1);let network=null;if(pc){const s=[...(await pc.getStats()).values()];network={connectionState:pc.connectionState,iceState:pc.iceConnectionState,gather:pc.iceGatheringState,localDescription:pc.localDescription?.sdp,remoteDescription:pc.remoteDescription?.sdp,stats:s.filter(v=>['local-candidate','remote-candidate','candidate-pair','transport','data-channel'].includes(v.type))}}return {trace:networkTrace,status:document.querySelector('#liveStatus').textContent,phase:live.active?.phase,offset:live.active?.offset,ack:live.active?.ack,network}})}
+async function cmd(d){
+ if(d.op==='drain')return page.evaluate(()=>queue.splice(0));
+ if(d.op==='event'){await page.evaluate(v=>live.event(v),d.message);return {delivered:d.message.op}}
+ if(d.op==='start'){const b=randomBytes(1024*1024+31);await writeFile(join(out,'source.arbitrary-format'),b);await writeFile(join(out,'source-hash.json'),JSON.stringify({size:b.length,sha256:hash(b)}));await page.evaluate(()=>live.open('file'));await page.locator('#liveFile').setInputFiles(join(out,'source.arbitrary-format'));await page.locator('#liveStart').click();return {size:b.length,sha256:hash(b)}}
+ if(d.op==='accept'){await page.locator('#liveAccept').click();return {accepted:true}}
+ if(d.op==='save'){await page.locator('#liveSave').click();return {saveRequested:true}}
+ if(d.op==='readback')return page.evaluate(async()=>{const f=await(await(await navigator.storage.getDirectory()).getFileHandle('source.arbitrary-format')).getFile();const b=await f.arrayBuffer();return {size:f.size,readBytes:b.byteLength,sha256:[...new Uint8Array(await crypto.subtle.digest('SHA-256',b))].map(x=>x.toString(16).padStart(2,'0')).join('')}});
+ if(d.op==='snapshot')return snapshot();throw Error('unknown control');
+}
+const server=http.createServer(async(req,res)=>{try{const p=new URL(req.url,'http://localhost').pathname;if(p==='/health'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ready:!!page,role}));return}if(p==='/control'&&req.method==='POST'){let b='';for await(const c of req)b+=c;const v=await cmd(JSON.parse(b));res.setHeader('Content-Type','application/json');res.end(JSON.stringify(v));return}if(p==='/live.js'||p==='/identity.js'){res.setHeader('Content-Type','text/javascript');res.end(prod[p.slice(1)]);return}res.setHeader('Content-Type','text/html');res.end(html)}catch(e){res.statusCode=500;res.end(JSON.stringify({error:String(e)}))}});
+await new Promise(r=>server.listen(port,'127.0.0.1',r));
+profile=await mkdtemp(join(tmpdir(),'ql-cross-signal-'));
+context=await chromium.launchPersistentContext(profile,{headless:true,handleSIGTERM:false,handleSIGINT:false,args:['--no-sandbox','--disable-dev-shm-usage','--no-proxy-server','--disable-gpu','--disable-features=WebRtcHideLocalIpsWithMdns']});
+page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));await page.goto(`http://127.0.0.1:${port}`);await page.waitForFunction(()=>window.ready);console.log('CONTROL_READY',role);
+async function shutdown(){if(closing)return;closing=true;clearTimeout(deadline);await writeFile(join(out,'final-state.json'),JSON.stringify({role,...await snapshot().catch(e=>({snapshotError:String(e)})),errors},null,2));await context.close();await rm(profile,{recursive:true,force:true});await new Promise(r=>server.close(r));await writeFile(join(out,'cleanup.json'),JSON.stringify({profileRemoved:true,serverClosed:true,errors}));console.log('CLEANUP_COMPLETE',role)}
+const deadline=setTimeout(()=>shutdown().catch(e=>{console.error(e);process.exitCode=1}),300000);process.on('SIGTERM',()=>shutdown());process.on('SIGINT',()=>shutdown());
