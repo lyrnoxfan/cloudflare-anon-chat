@@ -7,6 +7,8 @@ import android.view.*;
 
 public final class MainActivity extends Activity {
   static final int CONTENT = 0x514c;
+  static final String HOME_TAG = "home";
+  static final String CHAT_TAG = "chat";
 
   @Override
   public void onCreate(Bundle state) {
@@ -40,21 +42,52 @@ public final class MainActivity extends Activity {
           });
     } else content.setFitsSystemWindows(true);
     setContentView(content);
-    if (state == null)
-      getFragmentManager().beginTransaction().replace(CONTENT, new ChatFragment(), "chat").commit();
+    if (state == null) {
+      getFragmentManager().beginTransaction().replace(CONTENT, new HomeFragment(), HOME_TAG).commit();
+      if (getIntent() != null && getIntent().getData() != null) forwardLink(getIntent());
+    }
+  }
+
+  void openConversation(String roomId, String roomName, String password) {
+    ChatFragment chat = ChatFragment.newInstance(roomId, roomName, password);
+    getFragmentManager()
+        .beginTransaction()
+        .replace(CONTENT, chat, CHAT_TAG)
+        .addToBackStack("chat")
+        .commit();
+  }
+
+  void showHome() {
+    if (getFragmentManager().getBackStackEntryCount() > 0) getFragmentManager().popBackStack();
   }
 
   @Override
   protected void onNewIntent(Intent intent) {
     super.onNewIntent(intent);
     setIntent(intent);
-    ChatFragment f = (ChatFragment) getFragmentManager().findFragmentByTag("chat");
-    if (f != null) f.handleLink(intent);
+    forwardLink(intent);
+  }
+
+  private void forwardLink(Intent intent) {
+    ChatFragment chat = (ChatFragment) getFragmentManager().findFragmentByTag(CHAT_TAG);
+    if (chat != null) {
+      chat.handleLink(intent);
+      return;
+    }
+    openConversation("lobby", "公共大厅", "");
+    getFragmentManager().executePendingTransactions();
+    chat = (ChatFragment) getFragmentManager().findFragmentByTag(CHAT_TAG);
+    if (chat != null) chat.handleLink(intent);
   }
 
   @Override
   public void onBackPressed() {
-    ChatFragment f = (ChatFragment) getFragmentManager().findFragmentByTag("chat");
-    if (f == null || !f.back()) super.onBackPressed();
+    ChatFragment chat = (ChatFragment) getFragmentManager().findFragmentByTag(CHAT_TAG);
+    if (chat != null && chat.back()) return;
+    if (getFragmentManager().getBackStackEntryCount() > 0) {
+      getFragmentManager().popBackStack();
+      return;
+    }
+    super.onBackPressed();
   }
 }

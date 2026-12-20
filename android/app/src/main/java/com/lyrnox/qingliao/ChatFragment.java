@@ -51,6 +51,8 @@ public final class ChatFragment extends Fragment {
       nickname = "",
       next = null,
       status = "正在连接…";
+  private String roomPassword = "";
+  private boolean passwordRejoinTried = false;
   private static final class PendingText {
     final String id, text, room;
     boolean sending;
@@ -79,7 +81,7 @@ public final class ChatFragment extends Fragment {
   private Button gateEnter;
   private ListView list;
   private LinearLayout emptyState;
-  private TextView heading, subtitle, identityBadge, onlineDot, statusView, recordView, callLabel;
+  private TextView heading, subtitle, identityBadge, onlineDot, statusView, recordView, callLabel, headerAvatar;
   private LinearLayout pendingTextPanel, uploadPanel;
   private TextView uploadLabel;
   private ProgressBar uploadProgress;
@@ -179,9 +181,26 @@ public final class ChatFragment extends Fragment {
     void failed(Exception error);
   }
 
+  static ChatFragment newInstance(String roomId, String roomName, String password) {
+    ChatFragment fragment = new ChatFragment();
+    Bundle args = new Bundle();
+    args.putString("room", roomId);
+    args.putString("roomName", roomName);
+    args.putString("roomPassword", password == null ? "" : password);
+    fragment.setArguments(args);
+    return fragment;
+  }
+
   @Override
   public void onCreate(Bundle state) {
     super.onCreate(state);
+    Bundle args = getArguments();
+    if (args != null) {
+      if (args.getString("room") != null) room = args.getString("room");
+      if (args.getString("roomName") != null) roomName = args.getString("roomName");
+      roomPassword = args.getString("roomPassword", "");
+      if (roomPassword == null) roomPassword = "";
+    }
     applyPalette();
     setRetainInstance(true);
     core = new NativeCore();
@@ -380,9 +399,14 @@ public final class ChatFragment extends Fragment {
     header.setPadding(dp(4), dp(8), dp(8), dp(8));
     header.setBackgroundColor(topbar);
     header.setMinimumHeight(dp(60));
-    Button drawerToggle = iconButton("‹", "打开房间导航", this::openRoomDrawer);
-    drawerToggle.setTextSize(31);
-    header.addView(drawerToggle, new LinearLayout.LayoutParams(dp(44), dp(44)));
+    Button backButton = iconButton("‹", "返回聊天列表", this::goHome);
+    backButton.setTextSize(31);
+    header.addView(backButton, new LinearLayout.LayoutParams(dp(44), dp(44)));
+    headerAvatar = messageAvatar(nickname, "", "我");
+    headerAvatar.setTextSize(15);
+    LinearLayout.LayoutParams headerAvatarParams = new LinearLayout.LayoutParams(dp(36), dp(36));
+    headerAvatarParams.setMarginEnd(dp(8));
+    header.addView(headerAvatar, headerAvatarParams);
     LinearLayout titles = vertical();
     LinearLayout titleLine = new LinearLayout(getActivity());
     titleLine.setGravity(Gravity.CENTER_VERTICAL);
@@ -1315,6 +1339,10 @@ public final class ChatFragment extends Fragment {
     }
   }
 
+  private void goHome() {
+    if (getActivity() instanceof MainActivity) ((MainActivity) getActivity()).showHome();
+  }
+
   private void openRoomDrawer() {
     if (drawerOverlay != null) {
       refreshRoomDrawer();
@@ -1992,7 +2020,8 @@ public final class ChatFragment extends Fragment {
                             value -> {
                               JSONObject r = (JSONObject) value;
                               d.dismiss();
-                              switchRoom(r.getString("id"));
+                              switchRoom(r.getString("id"), name.getText().toString(),
+                                  password.getText().toString());
                             });
                       } catch (Exception e) {
                         password.setError(e.getMessage());
@@ -2043,7 +2072,7 @@ public final class ChatFragment extends Fragment {
                             },
                             value -> {
                               d.dismiss();
-                              switchRoom(target);
+                              switchRoom(target, "", pw.getText().toString());
                             });
                       } catch (Exception e) {
                         pw.setError(e.getMessage());
@@ -2079,6 +2108,31 @@ public final class ChatFragment extends Fragment {
 
   private static String messageLabel(JSONObject message) {
     return SessionIdentity.label(message.optString("nickname", ""), message.optString("authorId", ""));
+  }
+
+  static String messagePreview(JSONObject message) {
+    if (message == null) return "";
+    if (message.optInt("deleted") != 0) return "消息已删除";
+    String kind = message.optString("kind", "text");
+    if ("text".equals(kind) || "system".equals(kind)) {
+      String value = message.optString("text", "").replace('\n', ' ').replace('\r', ' ').trim();
+      return value.length() > 60 ? value.substring(0, 60) + "…" : value;
+    }
+    if ("image".equals(kind)) return "[图片]";
+    if ("audio".equals(kind)) return "[语音]";
+    if ("video".equals(kind)) return "[视频]";
+    if ("file".equals(kind)) {
+      String name = message.optString("filename", "").trim();
+      return name.isEmpty() ? "[文件]" : "[文件] " + name;
+    }
+    return "[消息]";
+  }
+
+  private void noteMessage(JSONObject message) {
+    if (message == null || getActivity() == null) return;
+    ConversationStore.get(getActivity())
+        .noteMessage(room, messagePreview(message), message.optLong("created"),
+            !message.optBoolean("mine"));
   }
 
   private void showMembers() {
@@ -2144,6 +2198,10 @@ public final class ChatFragment extends Fragment {
       };
 
   private void switchRoom(String rid) {
+    switchRoom(rid, rid.equals("lobby") ? "公共大厅" : "私密房间", "");
+  }
+
+  private void switchRoom(String rid, String name, String password) {
     closeRoomDrawer();
     if (busy || uploadJob != null) {
       toast("请先完成或取消当前上传");
@@ -2162,7 +2220,10 @@ public final class ChatFragment extends Fragment {
       renderCallPanel();
       room = rid;
       inlineImageCache.evictAll();
-      roomName = rid.equals("lobby") ? "公共大厅" : "私密房间";
+      roomName = name == null || name.isEmpty()
+          ? (rid.equals("lobby") ? "公共大厅" : "私密房间") : name;
+      roomPassword = password == null ? "" : password;
+      passwordRejoinTried = false;
       next = null;
       core.run("reset", "room", rid);
       messages = new JSONArray();
@@ -2197,6 +2258,13 @@ public final class ChatFragment extends Fragment {
           if (g != generation || !started) return;
           JSONObject r = ((JSONObject) value).getJSONObject("room");
           roomName = r.getString("name");
+          passwordRejoinTried = false;
+          if (getActivity() != null) {
+            ConversationStore store = ConversationStore.get(getActivity());
+            store.touchRoom(room, roomName, roomPassword);
+            store.setNickname(nickname);
+            store.setIdentity(session.optString("id", ""));
+          }
           render(false);
           connect(g);
           history(false);
@@ -2208,6 +2276,11 @@ public final class ChatFragment extends Fragment {
           if (g != generation || !started) return;
           if (e instanceof ChatNet.ApiError) {
             int code = ((ChatNet.ApiError) e).status;
+            if (code == 403 && !roomPassword.isEmpty() && !passwordRejoinTried) {
+              passwordRejoinTried = true;
+              rejoinWithPassword(g);
+              return;
+            }
             if (code == 401 || code == 403) { error(e); return; }
           }
           // 恢复探针失败也要继续指数退避重建 WebSocket，否则会“半死”——
@@ -2218,6 +2291,23 @@ public final class ChatFragment extends Fragment {
             main.removeCallbacks(reconnect);
             main.postDelayed(reconnect, delay);
           } catch (Exception ex) { error(ex); }
+        });
+  }
+
+  private void rejoinWithPassword(int g) {
+    setStatus("授权已过期，正在重新加入…");
+    task(
+        () -> {
+          JSONObject payload = core.run("join", "password", roomPassword);
+          return net.api("/api/r/" + room + "/join", payload);
+        },
+        value -> {
+          if (g != generation || !started) return;
+          enter();
+        },
+        e -> {
+          if (g != generation || !started) return;
+          error(e);
         });
   }
 
@@ -2260,6 +2350,8 @@ public final class ChatFragment extends Fragment {
                             && !containsMessage(incoming.optString("id"))
                             && !isNearBottom();
                         core.run("event", "event", event);
+                        if ("message".equals(event.optString("type")) && incoming != null)
+                          noteMessage(incoming);
                         if ("call-changed".equals(event.optString("type"))) refreshCallState();
                         refreshSnapshot(true);
                         if (showUnread && unread != null) unread.setVisibility(View.VISIBLE);
@@ -2289,6 +2381,11 @@ public final class ChatFragment extends Fragment {
           main.removeCallbacks(heartbeat);
           if (code == 4003 || code == 401 || code == 403) {
             socket = null;
+            if (code != 401 && !roomPassword.isEmpty() && !passwordRejoinTried) {
+              passwordRejoinTried = true;
+              rejoinWithPassword(g);
+              return;
+            }
             setStatus("授权失效，请重新加入");
             if (code == 401) {
               session = null;
@@ -2330,6 +2427,10 @@ public final class ChatFragment extends Fragment {
           historyBusy = false;
           JSONObject j = (JSONObject) value;
           core.run("history", "messages", j.getJSONArray("messages"));
+          if (!more) {
+            JSONArray rows = j.getJSONArray("messages");
+            for (int i = 0; i < rows.length(); i++) noteMessage(rows.optJSONObject(i));
+          }
           next = j.isNull("next") ? null : j.getString("next");
           refreshSnapshot(!more);
           if (more && list != null)
@@ -2351,6 +2452,7 @@ public final class ChatFragment extends Fragment {
           JSONObject j = (JSONObject) value;
           JSONArray rows = j.getJSONArray("messages");
           core.run("history", "messages", rows);
+          for (int i = 0; i < rows.length(); i++) noteMessage(rows.optJSONObject(i));
           refreshSnapshot(true);
           String more = j.isNull("next") ? null : j.getString("next");
           boolean found = end == null;
@@ -2410,6 +2512,8 @@ public final class ChatFragment extends Fragment {
 
   private void render(boolean follow) {
     if (root == null) return;
+    if (getActivity() != null) ConversationStore.get(getActivity()).markRead(room);
+    if (headerAvatar != null) headerAvatar.setText(firstCodePoint(nickname));
     updateSessionGate();
     boolean bottom = list.getCount() == 0 || list.getLastVisiblePosition() >= list.getCount() - 2;
     heading.setText(roomName);
@@ -4005,8 +4109,8 @@ public final class ChatFragment extends Fragment {
       emojiPanel.setVisibility(View.GONE);
       return true;
     }
-    if (!room.equals("lobby")) {
-      switchRoom("lobby");
+    if (getActivity() instanceof MainActivity) {
+      ((MainActivity) getActivity()).showHome();
       return true;
     }
     return false;
