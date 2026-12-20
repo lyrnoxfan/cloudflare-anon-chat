@@ -1069,6 +1069,15 @@ private fun ChatBubble(vm: MainViewModel, m: ChatMessage, showName: Boolean = tr
                             }
                         )
                     }
+                    if (!m.deleted && m.kind != "text" && m.kind != "system") {
+                        DropdownMenuItem(
+                            text = { Text("保存到文件") },
+                            onClick = {
+                                menu = false
+                                vm.saveMedia(m)
+                            }
+                        )
+                    }
                     if (mine && !m.deleted) {
                         DropdownMenuItem(
                             text = { Text("删除消息", color = colors.error) },

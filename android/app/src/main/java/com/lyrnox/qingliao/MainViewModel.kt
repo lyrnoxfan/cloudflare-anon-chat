@@ -17,6 +17,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.io.File
 import java.util.UUID
 
 /** 1.0.0 全新架构：单一 ViewModel 管全部界面状态。 */
@@ -448,6 +449,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 chatUploading = false
             }
+        }
+    }
+
+    fun saveMedia(m: ChatMessage) {
+        val roomId = chat?.roomId ?: return
+        viewModelScope.launch {
+            try {
+                val bytes = api.loadMedia(roomId, m.id) ?: throw Exception("下载失败")
+                val base = (if (m.filename.isNotBlank()) m.filename else "qingliao-${m.id}")
+                    .replace('/', '_').replace('\\', '_').take(80)
+                val app = getApplication<Application>()
+                val dir = app.getExternalFilesDir("downloads") ?: app.filesDir
+                if (!dir.exists()) dir.mkdirs()
+                val f = File(dir, base)
+                f.writeBytes(bytes)
+                toast("已保存到 ${f.absolutePath}")
+            } catch (e: Exception) { chatError = e.message ?: "下载失败" }
         }
     }
 

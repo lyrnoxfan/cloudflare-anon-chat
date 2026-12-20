@@ -6,7 +6,7 @@ on:
       tag:
         description: GitHub release tag
         required: true
-        default: android-v1.0.6
+        default: android-v1.0.7
 
 permissions:
   contents: write
@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           cd android
           sha=$(git rev-parse --short=7 HEAD)
-          out="qingliao-android-1.0.6-debug-${sha}.apk"
+          out="qingliao-android-1.0.7-debug-${sha}.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$out"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$out" > signature.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$out" > apk-manifest.txt
@@ -58,18 +58,18 @@ jobs:
           set -euo pipefail
           cd android
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" qingliao-android-1.0.6-debug-*.apk SHA256SUMS.txt signature.txt apk-manifest.txt source-commit.txt --clobber
+            gh release upload "$TAG" qingliao-android-1.0.7-debug-*.apk SHA256SUMS.txt signature.txt apk-manifest.txt source-commit.txt --clobber
           else
-            gh release create "$TAG" qingliao-android-1.0.6-debug-*.apk SHA256SUMS.txt signature.txt apk-manifest.txt source-commit.txt \
-              --title '轻聊 Android 1.0.6' --notes-file releases/1.0.6/README.md
+            gh release create "$TAG" qingliao-android-1.0.7-debug-*.apk SHA256SUMS.txt signature.txt apk-manifest.txt source-commit.txt \
+              --title '轻聊 Android 1.0.7' --notes-file releases/1.0.7/README.md
           fi
 
       - name: Upload artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: qingliao-android-1.0.6
+          name: qingliao-android-1.0.7
           path: |
-            android/qingliao-android-1.0.6-debug-*.apk
+            android/qingliao-android-1.0.7-debug-*.apk
             android/SHA256SUMS.txt
             android/signature.txt
             android/apk-manifest.txt
