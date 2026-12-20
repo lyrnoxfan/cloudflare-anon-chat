@@ -324,6 +324,21 @@ class Store(context: Context) {
         if (changed) write(s)
     }
 
+    @Synchronized fun markUnread(roomId: String) {
+        if (roomId.isEmpty() || roomId == LOBBY_ID) return
+        val s = read()
+        var changed = false
+        for (key in arrayOf("friends", "rooms")) {
+            val arr = s.optJSONArray(key) ?: continue
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                if (str(o, "roomId") != roomId) continue
+                if (num(o, "unread") < 1L) { put(o, "unread", 1); changed = true }
+            }
+        }
+        if (changed) write(s)
+    }
+
     @Synchronized fun totalUnread(): Int {
         val s = read()
         val seen = HashSet<String>()

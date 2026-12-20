@@ -222,6 +222,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setArchived(c: Conversation, v: Boolean) { store.setArchived(c.roomId, v); refresh() }
     fun removeConversation(c: Conversation) { store.removeConversation(c.roomId); refresh() }
     fun markRead(c: Conversation) { store.markRead(c.roomId); refresh() }
+    fun markUnread(c: Conversation) { store.markUnread(c.roomId); refresh() }
     fun markAllRead() { store.markAllRead(); refresh() }
     fun setFriendNote(roomId: String, note: String) { store.setFriendNote(roomId, note); refresh() }
     fun removeFriend(roomId: String) { store.removeFriend(roomId); refresh() }

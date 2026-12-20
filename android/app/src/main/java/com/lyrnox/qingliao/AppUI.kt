@@ -625,7 +625,8 @@ fun ConversationMenu(vm: MainViewModel, c: Conversation, onClose: () -> Unit) {
             Column(Modifier.fillMaxWidth()) {
                 MenuRow(if (c.pinned) "取消置顶" else "置顶会话") { vm.setPinned(c, !c.pinned); onClose() }
                 MenuRow(if (c.muted) "取消免打扰" else "消息免打扰") { vm.setMuted(c, !c.muted); onClose() }
-                MenuRow("标为已读") { vm.markRead(c); onClose() }
+                if (c.unread > 0) MenuRow("标为已读") { vm.markRead(c); onClose() }
+                else MenuRow("标为未读") { vm.markUnread(c); onClose() }
                 MenuRow(if (c.archived) "取消归档" else "归档会话") { vm.setArchived(c, !c.archived); onClose() }
                 MenuRow("删除会话", danger = true) { vm.removeConversation(c); onClose() }
             }
