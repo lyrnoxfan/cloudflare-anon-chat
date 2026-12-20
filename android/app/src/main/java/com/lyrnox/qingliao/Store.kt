@@ -111,6 +111,11 @@ class Store(context: Context) {
         put(s, "friends", arr); write(s)
     }
 
+    @Synchronized fun friendNote(roomId: String): String {
+        val f = find(read().optJSONArray("friends") ?: JSONArray(), roomId) ?: return ""
+        return f.optString("note", "")
+    }
+
     @Synchronized fun setFriendNote(roomId: String, note: String) {
         val s = read(); val f = find(s.optJSONArray("friends") ?: JSONArray(), roomId) ?: return
         put(f, "note", note); write(s)

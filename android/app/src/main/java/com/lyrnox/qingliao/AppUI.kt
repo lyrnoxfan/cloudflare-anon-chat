@@ -192,6 +192,7 @@ fun HomeScreen(vm: MainViewModel) {
         "nickname" -> NicknameDialog(vm) { dialog = "" }
         "archived" -> ArchivedDialog(vm) { dialog = "" }
         "about" -> AboutDialog { dialog = "" }
+        else -> if (dialog.startsWith("noteFor:")) NoteDialog(vm, dialog.removePrefix("noteFor:")) { dialog = "" }
     }
 }
 
@@ -535,4 +536,14 @@ fun AboutDialog(onClose: () -> Unit) {
     AlertDialog(onDismissRequest = onClose, title = { Text("关于轻聊") },
         text = { Text("轻聊 ${BuildConfig.VERSION_NAME}\n\n全新 Compose 重写版。\n匿名不等于端到端加密，服务端会保存聊天内容。") },
         confirmButton = { TextButton(onClick = onClose) { Text("好的") } })
+}
+
+
+@Composable
+fun NoteDialog(vm: MainViewModel, roomId: String, onClose: () -> Unit) {
+    var note by remember { mutableStateOf(vm.store.friendNote(roomId)) }
+    AlertDialog(onDismissRequest = onClose, title = { Text("设置备注") },
+        text = { OutlinedTextField(note, { note = it }, singleLine = true, label = { Text("备注名（留空则显示原名）") }) },
+        confirmButton = { TextButton(onClick = { vm.setFriendNote(roomId, note.trim()); onClose() }) { Text("保存") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("取消") } })
 }
