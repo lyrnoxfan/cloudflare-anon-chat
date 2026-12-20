@@ -72,6 +72,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -801,6 +802,14 @@ fun ChatScreen(vm: MainViewModel) {
     val c = vm.chat ?: return
     val colors = MaterialTheme.colorScheme
     val state = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val nearBottom by remember {
+        derivedStateOf {
+            val info = state.layoutInfo
+            val total = info.totalItemsCount
+            total == 0 || (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= total - 2
+        }
+    }
     val attachPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) vm.sendAttachment(uri)
     }
@@ -951,8 +960,9 @@ fun ChatScreen(vm: MainViewModel) {
                     }
                 }
             }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
-                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp),
+                Modifier.fillMaxSize().padding(horizontal = 10.dp),
                 state = state,
                 contentPadding = PaddingValues(top = 6.dp, bottom = 10.dp)
             ) {
@@ -1001,6 +1011,17 @@ fun ChatScreen(vm: MainViewModel) {
                         }
                     }
                 }
+            }
+            if (!nearBottom && vm.messages.isNotEmpty()) {
+                Surface(
+                    onClick = { scope.launch { state.animateScrollToItem(vm.messages.lastIndex) } },
+                    shape = CircleShape, color = colors.primaryContainer,
+                    contentColor = colors.onPrimaryContainer, shadowElevation = 4.dp,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 10.dp)
+                ) {
+                    Text("↓", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                }
+            }
             }
         }
     }
