@@ -290,6 +290,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         })
     }
 
+    fun reconnectNow() {
+        val roomId = chat?.roomId ?: return
+        reconnectJob?.cancel(); reconnectJob = null
+        reconnectAttempt = 0
+        chatStatus = "正在重连…"
+        connectSocket(roomId, resync = true)
+    }
+
     private fun scheduleReconnect(roomId: String, gen: Int) {
         if (reconnectJob?.isActive == true) return
         val delayMs = when (reconnectAttempt) {
@@ -394,6 +402,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val c = chat ?: return
         val text = chatInput.trim()
         if (text.isEmpty() || chatSending) return
+        chatError = null
         chatInput = ""
         chatSending = true
         viewModelScope.launch {

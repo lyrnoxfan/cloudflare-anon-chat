@@ -31,6 +31,9 @@ class QingliaoApi(context: Context) {
 
     private val appContext = context.applicationContext
     private val prefs = context.getSharedPreferences("qingliao_auth", Context.MODE_PRIVATE)
+    private val mediaCache = object : LinkedHashMap<String, ByteArray>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?): Boolean = size > 24
+    }
     private val cookies = ArrayList<Cookie>()
 
     init {
@@ -189,6 +192,8 @@ class QingliaoApi(context: Context) {
 
     /** 下载消息媒体（图片显示用）；返回 null 表示失败。 */
     suspend fun loadMedia(roomId: String, messageId: String): ByteArray? = withContext(Dispatchers.IO) {
+        val key = "$roomId/$messageId"
+        synchronized(mediaCache) { mediaCache[key]?.let { return@withContext it } }
         try {
             val j = api("GET", "/api/r/$roomId/download/$messageId")
             val u = j.optString("url", "")
@@ -196,7 +201,9 @@ class QingliaoApi(context: Context) {
             val target = if (u.startsWith("http")) u else BASE + u
             client.newCall(Request.Builder().url(target).build()).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext null
-                resp.body?.bytes()
+                val data = resp.body?.bytes() ?: return@withContext null
+                synchronized(mediaCache) { mediaCache[key] = data }
+                data
             }
         } catch (_: Exception) { null }
     }

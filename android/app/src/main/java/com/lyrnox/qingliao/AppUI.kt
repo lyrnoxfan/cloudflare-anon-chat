@@ -782,6 +782,8 @@ fun ChatScreen(vm: MainViewModel) {
     }
     var showMembers by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
     var lastScrolledId by remember(c.roomId) { mutableStateOf<String?>(null) }
     var didInitialScroll by remember(c.roomId) { mutableStateOf(false) }
     val lastId = vm.messages.lastOrNull()?.id
@@ -839,6 +841,19 @@ fun ChatScreen(vm: MainViewModel) {
                     IconButton(onClick = { showSearch = true }) {
                         Text("🔍", fontSize = 17.sp)
                     }
+                    Box {
+                        IconButton(onClick = { showMenu = true }) { Text("⋯", fontSize = 22.sp) }
+                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                            DropdownMenuItem(text = { Text("成员列表") }, onClick = { showMenu = false; showMembers = true })
+                            DropdownMenuItem(text = { Text("搜索消息") }, onClick = { showMenu = false; showSearch = true })
+                            DropdownMenuItem(text = { Text("复制房间链接") }, onClick = {
+                                showMenu = false
+                                val link = if (c.kind == "lobby") "https://chat.lyrnox.com/" else "https://chat.lyrnox.com/?room=${c.roomId}"
+                                copyToClipboard(ctx, "轻聊房间", link)
+                                vm.toast(if (c.kind == "lobby") "大厅链接已复制" else "房间链接已复制，口令请另行告知对方")
+                            })
+                        }
+                    }
                 }
             }
         },
@@ -890,10 +905,10 @@ fun ChatScreen(vm: MainViewModel) {
             }
             if (disconnected) {
                 Surface(color = colors.errorContainer, modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        vm.chatStatus, color = colors.onErrorContainer, fontSize = 12.sp,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                    )
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(vm.chatStatus, color = colors.onErrorContainer, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { vm.reconnectNow() }) { Text("重连", color = colors.onErrorContainer) }
+                    }
                 }
             }
             LazyColumn(
