@@ -15,3 +15,11 @@
 - 好友通讯录、`QLF1.` 好友码、好友会话（底层私人房间，授权过期自动续）
 - 会话列表：公共大厅置顶，好友与私房按时间排序，摘要 / 时间 / 未读徽标
 - 服务端（Cloudflare Worker）零改动，接口不变
+
+## 本次产物
+
+- 文件：`qingliao-android-0.4.0-debug-da8efb7.apk`（29,218,635 字节）
+- SHA-256：`e1f403cf4773133fde9983f4d39698550569790209908a634e7ca2588987301d`
+- 源码提交：`da8efb7bfd0562f4ba5590e4f24264abe9a8e685`
+- 签名：Android Debug，证书 SHA-256 `8c7e469ca07012c7e401eba1ae59d1610dbaafce793395007718dab583e29ab4`
+- 构建：GitHub Actions `Android release APK` run 50664379321（workflow_dispatch, ref main）

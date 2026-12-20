@@ -30,3 +30,10 @@
   CMake 3.22.1，未跑完整 Gradle 构建。
 - 模拟器 / 真机 UI 验收；0.3.x 的 `android/qa-fixture` 脚本按旧首屏（大厅）编写，0.4.0 首页改版后
   需要按新入口更新脚本，本轮未改 QA 脚本。
+
+## 已发布
+
+- GitHub Release `android-v0.4.0`：https://github.com/lyrnoxfan/qingliao-android/releases/tag/android-v0.4.0
+- 资产：`qingliao-android-0.4.0-debug-da8efb7.apk`（29,218,635 B，SHA-256 `e1f403…301d`）、`SHA256SUMS.txt`、`signature.txt`、`apk-manifest.txt`、`source-commit.txt`
+- workflow：`.github/workflows/android-release.yml`（workflow_dispatch）run 50664379321 → success
+- 校验：`aapt` manifest 显示 versionCode 26 / versionName 0.4.0 / compileSdk 35；`apksigner` 为 Android Debug 证书。

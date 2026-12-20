@@ -2,6 +2,8 @@
 
 > 本仓库是「轻聊 Android 客户端」开发仓库：APK 的主战场在 [`android/`](android/)，后端（`src/`、`public/`、`migrations/`）沿用 cloudflare-anon-chat 保持不变，本仓库不改后端。
 
+> 下载安装：[Releases · android-v0.4.0](https://github.com/lyrnoxfan/qingliao-android/releases/tag/android-v0.4.0)（`qingliao-android-0.4.0-debug-da8efb7.apk`，debug 签名测试包）。
+
 免注册的匿名聊天室：输入昵称即可进入公共大厅，也可以凭口令加入私人房间。仓库包含 Cloudflare Worker、移动端优先的网页和原生 Android 客户端。
 
 > 匿名不等于端到端加密：服务端处理并保存聊天内容和媒体。昵称可以重复，不能用昵称确认对方身份。
