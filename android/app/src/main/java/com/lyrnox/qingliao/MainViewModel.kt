@@ -37,6 +37,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var notice by mutableStateOf<String?>(null)
     var signedIn by mutableStateOf(store.nickname().isNotBlank())
     var pendingJoinRoom by mutableStateOf<String?>(null)
+    var themeMode by mutableStateOf(store.themeMode())
 
     // 聊天页
     var chat by mutableStateOf<Conversation?>(null)
@@ -106,6 +107,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         archivedCount = store.chats(true).size
         nickname = store.nickname()
         identity = store.identity()
+    }
+
+    fun changeThemeMode(mode: Int) {
+        val m = mode.coerceIn(0, 2)
+        store.setThemeMode(m); themeMode = m
     }
 
     fun toast(s: String) { notice = s }

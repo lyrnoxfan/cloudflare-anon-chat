@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.lifecycle.ViewModelProvider
 
 class MainActivity : ComponentActivity() {
@@ -13,7 +14,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val vm = ViewModelProvider(this)[MainViewModel::class.java]
         handleDeepLink(intent, vm)
-        setContent { QingliaoTheme { QingliaoApp(vm) } }
+        setContent {
+            val dark = when (vm.themeMode) {
+                1 -> false
+                2 -> true
+                else -> isSystemInDarkTheme()
+            }
+            QingliaoTheme(darkTheme = dark) { QingliaoApp(vm) }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -97,6 +97,12 @@ class Store(context: Context) {
     }
 
     @Synchronized fun nickname(): String = (read().optJSONObject("profile") ?: JSONObject()).let { str(it, "nickname") }
+    @Synchronized fun themeMode(): Int = num(read(), "themeMode").toInt().coerceIn(0, 2)
+
+    @Synchronized fun setThemeMode(v: Int) {
+        val s = read(); put(s, "themeMode", v.coerceIn(0, 2)); write(s)
+    }
+
     @Synchronized fun identity(): String = (read().optJSONObject("profile") ?: JSONObject()).let { str(it, "identity") }
     @Synchronized fun setNickname(v: String) {
         val s = read(); val p = s.optJSONObject("profile") ?: JSONObject().also { put(s, "profile", it) }

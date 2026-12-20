@@ -114,9 +114,9 @@ private val QingliaoTypography = Typography(
 )
 
 @Composable
-fun QingliaoTheme(content: @Composable () -> Unit) {
+fun QingliaoTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors,
+        colorScheme = if (darkTheme) DarkColors else LightColors,
         shapes = QingliaoShapes,
         typography = QingliaoTypography,
         content = content

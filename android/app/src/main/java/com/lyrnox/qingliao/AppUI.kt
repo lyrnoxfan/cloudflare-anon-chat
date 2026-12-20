@@ -388,6 +388,7 @@ fun HomeScreen(vm: MainViewModel) {
         "archived" -> ArchivedDialog(vm) { dialog = "" }
         "about" -> AboutDialog { dialog = "" }
         "signOut" -> SignOutDialog(vm) { dialog = "" }
+        "theme" -> ThemeDialog(vm) { dialog = "" }
         else -> if (dialog.startsWith("noteFor:")) NoteDialog(vm, dialog.removePrefix("noteFor:")) { dialog = "" }
     }
 }
@@ -756,6 +757,7 @@ fun MeTab(vm: MainViewModel, onDialog: (String) -> Unit) {
                 MeRow("🎫", "我的好友码") { onDialog("myCode") }
                 MeRow("🗂️", "归档会话") { onDialog("archived") }
                 MeRow("✅", "全部标为已读") { vm.markAllRead() }
+                MeRow("🎨", "外观 · " + themeLabel(vm.themeMode)) { onDialog("theme") }
                 MeRow("🔄", "切换身份") { onDialog("signOut") }
                 MeRow("ℹ️", "关于轻聊 " + BuildConfig.VERSION_NAME, showDivider = false) { onDialog("about") }
             }
@@ -1583,4 +1585,30 @@ private fun AudioBubble(vm: MainViewModel, m: ChatMessage, tint: Color) {
             fontSize = 15.sp, color = tint
         )
     }
+}
+
+
+private fun themeLabel(mode: Int): String = when (mode) {
+    1 -> "浅色"
+    2 -> "深色"
+    else -> "跟随系统"
+}
+
+@Composable
+fun ThemeDialog(vm: MainViewModel, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("外观") },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                listOf(0 to "跟随系统", 1 to "浅色", 2 to "深色").forEach { (mode, label) ->
+                    MenuRow(label + if (vm.themeMode == mode) "  ✓" else "") {
+                        vm.changeThemeMode(mode)
+                        onClose()
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("关闭") } }
+    )
 }
