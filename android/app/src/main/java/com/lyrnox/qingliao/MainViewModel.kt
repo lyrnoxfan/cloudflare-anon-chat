@@ -1,7 +1,9 @@
 package com.lyrnox.qingliao
 
 import android.app.Application
+import android.media.MediaRecorder
 import android.net.Uri
+import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +49,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var chatInput by mutableStateOf("")
     var chatSending by mutableStateOf(false)
     var chatUploading by mutableStateOf(false)
+    var recording by mutableStateOf(false)
+    var recordSeconds by mutableStateOf(0)
     var chatHasMore by mutableStateOf(false)
     val chatMemberNames = mutableStateListOf<String>()
     private var chatNext: String? = null
@@ -56,6 +60,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var reconnectAttempt = 0
     private var needsResync = false
     private var socketGeneration = 0
+    private var recorder: MediaRecorder? = null
+    private var recordFile: File? = null
+    private var recordTickJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -430,6 +437,77 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             chatSending = false
         }
+    }
+
+    fun toggleRecording() {
+        if (recording) stopRecordingAndSend() else startRecording()
+    }
+
+    private fun startRecording() {
+        val app = getApplication<Application>()
+        val f = File(app.cacheDir, "voice-${System.currentTimeMillis()}.m4a")
+        try {
+            val r = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(app) else MediaRecorder()
+            r.setAudioSource(MediaRecorder.AudioSource.MIC)
+            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            r.setAudioEncodingBitRate(64000)
+            r.setAudioSamplingRate(44100)
+            r.setOutputFile(f.absolutePath)
+            r.prepare()
+            r.start()
+            recorder = r; recordFile = f; recording = true; recordSeconds = 0
+            recordTickJob?.cancel()
+            recordTickJob = viewModelScope.launch {
+                while (recording) {
+                    delay(1000)
+                    recordSeconds += 1
+                    if (recordSeconds >= 60) { stopRecordingAndSend(); break }
+                }
+            }
+        } catch (e: Exception) {
+            try { recorder?.release() } catch (_: Exception) {}
+            recorder = null; f.delete()
+            chatError = "无法开始录音：${e.message ?: "未知错误"}"
+        }
+    }
+
+    private fun stopRecordingAndSend() {
+        val r = recorder ?: return
+        recorder = null
+        recordTickJob?.cancel(); recordTickJob = null
+        val seconds = recordSeconds.coerceAtLeast(1)
+        recording = false
+        try { r.stop() } catch (_: Exception) {}
+        try { r.release() } catch (_: Exception) {}
+        val f = recordFile ?: return
+        recordFile = null
+        if (f.length() < 500) { f.delete(); chatError = "录音时间太短"; return }
+        val c = chat ?: run { f.delete(); return }
+        chatUploading = true; chatError = null
+        viewModelScope.launch {
+            try {
+                val m = api.uploadMessage(c.roomId, Uri.fromFile(f), "audio", "语音 ${seconds}s.m4a", "audio/mp4", seconds.toDouble())
+                if (m.id.isNotEmpty() && messages.none { it.id == m.id }) messages.add(m)
+                store.noteMessage(c.roomId, m.preview(), m.created, false, m.id)
+                refresh()
+            } catch (e: Exception) {
+                if (e is ApiException && e.code == 401) { authExpired(); return@launch }
+                chatError = e.message ?: "语音发送失败"
+            } finally {
+                chatUploading = false
+                f.delete()
+            }
+        }
+    }
+
+    private fun cancelRecording() {
+        recordTickJob?.cancel(); recordTickJob = null
+        recording = false
+        try { recorder?.stop() } catch (_: Exception) {}
+        try { recorder?.release() } catch (_: Exception) {}
+        recorder = null
+        recordFile?.delete(); recordFile = null
     }
 
     fun sendAttachment(uri: Uri) {

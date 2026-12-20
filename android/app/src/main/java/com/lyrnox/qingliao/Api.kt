@@ -141,21 +141,24 @@ class QingliaoApi(context: Context) {
 
 
     /** 附件上传：POST upload -> PUT bytes -> POST confirm-upload（与现有后端接口一致）。 */
-    suspend fun uploadMessage(roomId: String, uri: Uri): ChatMessage = withContext(Dispatchers.IO) {
+    suspend fun uploadMessage(
+        roomId: String, uri: Uri, kind: String? = null,
+        displayName: String? = null, mimeOverride: String? = null, duration: Double? = null
+    ): ChatMessage = withContext(Dispatchers.IO) {
         val cr = appContext.contentResolver
-        var name = "file"
+        var name = if (!displayName.isNullOrBlank()) displayName else "file"
         var size = -1L
         try {
             cr.query(uri, null, null, null, null)?.use { c ->
                 if (c.moveToFirst()) {
                     val ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                     val si = c.getColumnIndex(OpenableColumns.SIZE)
-                    if (ni >= 0) c.getString(ni)?.let { if (it.isNotBlank()) name = it }
+                    if (ni >= 0 && displayName.isNullOrBlank()) c.getString(ni)?.let { if (it.isNotBlank()) name = it }
                     if (si >= 0 && !c.isNull(si)) size = c.getLong(si)
                 }
             }
         } catch (_: Exception) {}
-        val mime = (cr.getType(uri) ?: "application/octet-stream").take(100)
+        val mime = (mimeOverride ?: cr.getType(uri) ?: "application/octet-stream").take(100)
         if (name.length > 180) name = name.substring(0, 180)
         var bytes: ByteArray? = null
         if (size <= 0) {
@@ -164,8 +167,11 @@ class QingliaoApi(context: Context) {
         }
         if (size <= 0) throw Exception("文件为空")
         val clientId = java.util.UUID.randomUUID().toString()
-        val up = api("POST", "/api/r/$roomId/upload", JSONObject()
-            .put("clientId", clientId).put("size", size).put("mime", mime).put("filename", name))
+        val uploadReq = JSONObject()
+            .put("clientId", clientId).put("size", size).put("mime", mime).put("filename", name)
+        if (kind != null) uploadReq.put("kind", kind)
+        if (duration != null) uploadReq.put("duration", duration)
+        val up = api("POST", "/api/r/$roomId/upload", uploadReq)
         val uploadId = up.optString("id")
         val rawUrl = up.optString("url")
         if (uploadId.isEmpty() || rawUrl.isEmpty()) throw Exception("上传授权失败")

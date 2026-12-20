@@ -2,9 +2,12 @@ package com.lyrnox.qingliao
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.media.MediaPlayer
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -65,10 +68,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,8 +95,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -789,6 +797,9 @@ fun ChatScreen(vm: MainViewModel) {
     val attachPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) vm.sendAttachment(uri)
     }
+    val recordPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) vm.toggleRecording() else vm.toast("需要麦克风权限才能录音")
+    }
     var showMembers by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
@@ -873,6 +884,17 @@ fun ChatScreen(vm: MainViewModel) {
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.Bottom
                 ) {
+                    IconButton(
+                        onClick = {
+                            if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                vm.toggleRecording()
+                            } else recordPermission.launch(Manifest.permission.RECORD_AUDIO)
+                        },
+                        enabled = !vm.chatUploading
+                    ) {
+                        if (vm.recording) Text("⏹ ${vm.recordSeconds}s", fontSize = 11.sp, color = colors.error)
+                        else Text("🎤", fontSize = 18.sp)
+                    }
                     IconButton(onClick = { attachPicker.launch("*/*") }, enabled = !vm.chatUploading) {
                         if (vm.chatUploading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         else Text("📎", fontSize = 18.sp)
@@ -1049,6 +1071,8 @@ private fun ChatBubble(vm: MainViewModel, m: ChatMessage, showName: Boolean = tr
                 ) {
                     if (m.kind == "image" && !m.deleted) {
                         MessageImage(vm, m)
+                    } else if (m.kind == "audio" && !m.deleted) {
+                        AudioBubble(vm, m, textColor)
                     } else {
                         Text(body, fontSize = 15.sp, color = textColor, lineHeight = 21.sp)
                     }
@@ -1508,4 +1532,48 @@ fun SignOutDialog(vm: MainViewModel, onClose: () -> Unit) {
         },
         dismissButton = { TextButton(onClick = onClose) { Text("取消") } }
     )
+}
+
+
+@Composable
+private fun AudioBubble(vm: MainViewModel, m: ChatMessage, tint: Color) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var playing by remember(m.id) { mutableStateOf(false) }
+    var loading by remember(m.id) { mutableStateOf(false) }
+    var player by remember(m.id) { mutableStateOf<MediaPlayer?>(null) }
+    fun stop() {
+        try { player?.stop() } catch (_: Exception) {}
+        try { player?.release() } catch (_: Exception) {}
+        player = null; playing = false
+    }
+    DisposableEffect(m.id) { onDispose { stop() } }
+    Row(
+        Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled = !loading) {
+            if (playing) { stop(); return@clickable }
+            val roomId = vm.chat?.roomId ?: return@clickable
+            loading = true
+            scope.launch {
+                val bytes = withContext(Dispatchers.IO) { vm.api.loadMedia(roomId, m.id) }
+                if (bytes == null) { loading = false; vm.toast("语音加载失败"); return@launch }
+                val file = File(ctx.cacheDir, "voice-${m.id}.m4a")
+                val mp = withContext(Dispatchers.IO) {
+                    file.writeBytes(bytes)
+                    MediaPlayer().apply { setDataSource(file.absolutePath); prepare() }
+                }
+                loading = false
+                mp.setOnCompletionListener { stop() }
+                mp.start()
+                player = mp; playing = true
+            }
+        }.padding(horizontal = 2.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(if (loading) "…" else if (playing) "⏸" else "▶", fontSize = 16.sp, color = tint)
+        Spacer(Modifier.width(6.dp))
+        Text(
+            if (m.duration > 0) "语音 ${m.duration.toInt()}″" else "语音",
+            fontSize = 15.sp, color = tint
+        )
+    }
 }
