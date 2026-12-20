@@ -1,4 +1,4 @@
-# 轻聊 Android 1.0.0
+# 轻聊 Android 1.0.3
 
 轻聊的全新原生 Android 客户端：**Kotlin + Jetpack Compose**，单 Activity；不沿旧实现，不是 WebView 壳。
 
