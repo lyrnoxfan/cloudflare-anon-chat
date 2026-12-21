@@ -1257,6 +1257,8 @@ private fun ChatSearchDialog(vm: MainViewModel, onJump: ((String) -> Unit)? = nu
                         onValueChange = { q = it; error = null },
                         singleLine = true,
                         placeholder = { Text("输入关键词") },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { runSearch() }),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     )
