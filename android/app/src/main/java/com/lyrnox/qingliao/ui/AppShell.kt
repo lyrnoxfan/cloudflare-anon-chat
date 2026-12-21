@@ -101,6 +101,7 @@ import com.lyrnox.qingliao.feature.chat.ui.ChatUiMessage
 import com.lyrnox.qingliao.feature.chat.ui.formatFileSize
 import com.lyrnox.qingliao.feature.contacts.ContactsPane
 import com.lyrnox.qingliao.feature.home.JoinRoomDialogContent
+import com.lyrnox.qingliao.feature.media.ExoPlayerAudioEngine
 import com.lyrnox.qingliao.feature.media.ImageLoader
 import com.lyrnox.qingliao.feature.media.MediaViewer
 import com.lyrnox.qingliao.feature.media.VoiceMessageButton
@@ -654,6 +655,7 @@ private fun RepositoryChatPane(
             resolveFile = { room, messageId ->
                 container.mediaRepository.ensureCached(room, messageId, "audio").getOrNull()
             },
+            engineFactory = { ExoPlayerAudioEngine(context) },
         )
     }
     DisposableEffect(voiceController) {

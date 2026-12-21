@@ -166,7 +166,7 @@ private fun AccountPasswordDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val hasAccount = remember { account.hasAccount() }
+    var hasAccount by remember { mutableStateOf(account.hasAccount()) }
     var username by remember { mutableStateOf(account.username()) }
     var currentPassword by remember { mutableStateOf("") }
     var newPassword by remember { mutableStateOf("") }
@@ -296,7 +296,22 @@ private fun AccountPasswordDialog(
                 },
             ) { Text(if (busy) "请稍候…" else if (hasAccount) "修改密码" else "创建账号") }
         },
-        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") } },
+        dismissButton = {
+            Row {
+                if (hasAccount) {
+                    TextButton(enabled = !busy, onClick = {
+                        account.setAccountUsername("")
+                        hasAccount = false
+                        username = ""
+                        currentPassword = ""
+                        newPassword = ""
+                        newPasswordConfirm = ""
+                        error = null
+                    }) { Text("切换/注册账号") }
+                }
+                TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") }
+            }
+        },
     )
 }
 

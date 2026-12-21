@@ -71,6 +71,7 @@ class AppContainer(context: Context) {
     )
 
     init {
+        preferences.migrateLegacyLocalAccountIfNeeded()
         UserAvatar.update(preferences.avatarPath())
         MediaViewerDependencies.fileLoaderProvider = { mediaRepository.fileLoader }
     }

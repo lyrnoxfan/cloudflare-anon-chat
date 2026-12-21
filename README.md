@@ -13,7 +13,7 @@
 
 | 平台 | 获取方式 |
 | --- | --- |
-| Android | [Releases · android-v2.0.0](https://github.com/lyrnoxfan/qingliao-android/releases/tag/android-v2.0.0)（2.0 正式版，release 签名包） |
+| Android | [Releases · android-v2.0.1](https://github.com/lyrnoxfan/qingliao-android/releases/tag/android-v2.0.1)（2.0 正式版，release 签名包） |
 | Web | 直接访问 [chat.lyrnox.com](https://chat.lyrnox.com/) |
 
 Android 安装包同时附带 `apk-manifest.txt`、`signature.txt`、`SHA256SUMS.txt` 与 `source-commit.txt`，可用于校验版本、签名和源码来源。
@@ -263,6 +263,7 @@ pnpm exec wrangler deploy
 
 ## 版本与路线
 
+- `2.0.1`：语音播放改用 Media3 ExoPlayer，修复无声/播放失败；账号旧本地数据清理与账号切换入口。
 - `2.0.0-alpha3`：服务端账号密码、自定义房间号、服务端好友码复用、聊天气泡与语音波形重做、语音播放修复、消息同步/映射性能优化。
 - `2.0.0-alpha2`：2.0 Compose 架构落地后的首轮问题修复（语音、图片、通话、头像、配色）。
 - `2.0.0-alpha1`：Room + 加密存储 + Repository 分层的全新客户端。

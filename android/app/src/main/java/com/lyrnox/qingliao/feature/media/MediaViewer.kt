@@ -69,6 +69,7 @@ fun MediaViewer(
             resolveFile = { roomId, messageId ->
                 loader.ensureCached(roomId, messageId, MediaKinds.AUDIO).getOrNull()
             },
+            engineFactory = { ExoPlayerAudioEngine(context) },
         )
     }
 

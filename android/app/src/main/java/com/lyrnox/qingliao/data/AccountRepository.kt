@@ -14,6 +14,8 @@ class AccountRepository(
 
     fun hasAccount(): Boolean = username().isNotBlank()
 
+    fun setAccountUsername(value: String) = prefs.setAccountUsername(value)
+
     fun validate(username: String, password: String): String? {
         val u = username.trim().lowercase()
         if (!u.matches(Regex("[a-z0-9_.-]{3,24}"))) {

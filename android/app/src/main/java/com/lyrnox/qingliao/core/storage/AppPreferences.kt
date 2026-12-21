@@ -40,6 +40,7 @@ class AppPreferences(
         const val KEY_ACCOUNT_SALT = "account_salt"
         const val KEY_ACCOUNT_HASH = "account_hash"
         const val KEY_ACCOUNT_COOKIE_ENC = "account_cookie_enc"
+        const val KEY_ACCOUNT_SERVER_BOUND = "account_server_bound"
 
         /** 旧明文键（仅用于一次性迁移，不得写入）。 */
         const val LEGACY_KEY_OWN_FRIEND_PASSWORD = "own_friend_password"
@@ -161,8 +162,23 @@ class AppPreferences(
 
     fun accountUsername(): String = string(KEY_ACCOUNT_USERNAME)
 
+    /** 2.0.0-alpha2 及更早版本把账号哈希/会话 cookie 存在本机；升级到服务端账号后清理这些旧字段。 */
+    fun migrateLegacyLocalAccountIfNeeded() {
+        val legacy = hasKey(KEY_ACCOUNT_HASH) || hasKey(KEY_ACCOUNT_SALT) || hasKey(KEY_ACCOUNT_COOKIE_ENC)
+        if (legacy) {
+            prefs.edit()
+                .remove(KEY_ACCOUNT_NICKNAME)
+                .remove(KEY_ACCOUNT_SALT)
+                .remove(KEY_ACCOUNT_HASH)
+                .remove(KEY_ACCOUNT_COOKIE_ENC)
+                .commit()
+        }
+    }
+
     fun setAccountUsername(value: String) {
-        prefs.edit().putString(KEY_ACCOUNT_USERNAME, value).commit()
+        val editor = prefs.edit().putString(KEY_ACCOUNT_USERNAME, value)
+        if (value.isBlank()) editor.remove(KEY_ACCOUNT_SERVER_BOUND) else editor.putBoolean(KEY_ACCOUNT_SERVER_BOUND, true)
+        editor.commit()
     }
     fun accountNickname(): String = string(KEY_ACCOUNT_NICKNAME)
     fun accountSalt(): String = string(KEY_ACCOUNT_SALT)

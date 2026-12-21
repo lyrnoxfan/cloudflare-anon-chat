@@ -1,6 +1,16 @@
 package com.lyrnox.qingliao.feature.media
 
+import android.content.Context
 import android.media.MediaPlayer
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
@@ -241,6 +252,61 @@ class MediaPlayerAudioEngine : AudioPlaybackEngine {
     } catch (_: Exception) {
         0L
     }
+}
+
+/** 基于 Media3 ExoPlayer 的语音播放引擎：自动识别无扩展名缓存、支持 M4A/Opus/WebM，并处理音频焦点。 */
+class ExoPlayerAudioEngine(context: Context) : AudioPlaybackEngine {
+    private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var player: ExoPlayer? = null
+
+    override var onCompletion: (() -> Unit)? = null
+    override var onError: ((String?) -> Unit)? = null
+
+    private fun onMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) block() else mainHandler.post(block)
+    }
+
+    private fun releaseInternal() {
+        val p = player ?: return
+        player = null
+        runCatching { p.clearMediaItems() }
+        runCatching { p.release() }
+    }
+
+    override suspend fun prepare(file: File) {
+        if (!file.isFile || file.length() <= 0L) throw IllegalStateException("语音文件不存在")
+        withContext(Dispatchers.Main.immediate) {
+            releaseInternal()
+            val attrs = AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+                .build()
+            val p = ExoPlayer.Builder(appContext)
+                .setAudioAttributes(attrs, true)
+                .setHandleAudioBecomingNoisy(true)
+                .build()
+            p.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED) onCompletion?.invoke()
+                }
+                override fun onPlayerError(error: PlaybackException) {
+                    onError?.invoke(error.errorCodeName)
+                }
+            })
+            p.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+            p.playWhenReady = false
+            p.prepare()
+            player = p
+        }
+    }
+
+    override fun start() { onMain { player?.playWhenReady = true } }
+    override fun pause() { onMain { player?.playWhenReady = false } }
+    override fun stop() { onMain { releaseInternal() } }
+    override fun release() { onMain { releaseInternal() } }
+    override fun positionMs(): Long = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+    override fun durationMs(): Long = player?.duration?.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
 }
 
 /**
@@ -568,6 +634,7 @@ fun VoiceMessageButton(
 
     Column(
         modifier = modifier
+            .widthIn(min = 200.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable(enabled = !loading) {
                 controller.toggle(roomId, messageId, hintMs)
