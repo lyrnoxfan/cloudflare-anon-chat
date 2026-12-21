@@ -952,7 +952,11 @@ fun ChatScreen(vm: MainViewModel) {
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                         modifier = Modifier.padding(bottom = 4.dp)
-                    ) { Text("发送", fontWeight = FontWeight.SemiBold) }
+                    ) {
+                        if (vm.chatSending) CircularProgressIndicator(
+                            Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.onPrimary
+                        ) else Text("发送", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
