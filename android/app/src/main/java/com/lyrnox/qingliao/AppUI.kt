@@ -162,7 +162,8 @@ private fun copyToClipboard(ctx: Context, label: String, text: String) {
 
 @Composable
 fun Avatar(name: String, size: Dp = 44.dp) {
-    val initial = name.trim().take(1).uppercase().ifEmpty { "?" }
+    val trimmed = name.trim()
+    val initial = if (trimmed.isEmpty()) "?" else String(Character.toChars(trimmed.codePointAt(0))).uppercase()
     val base = avatarColor(name)
     val light = lerp(base, Color.White, 0.22f)
     Box(
@@ -930,7 +931,7 @@ fun ChatScreen(vm: MainViewModel) {
                     }
                     OutlinedTextField(
                         value = vm.chatInput,
-                        onValueChange = { vm.chatInput = it; vm.sendTyping() },
+                        onValueChange = { if (it.length <= 4000) { vm.chatInput = it; vm.sendTyping() } },
                         placeholder = { Text("说点什么…") },
                         modifier = Modifier.weight(1f),
                         maxLines = 4,
