@@ -71,7 +71,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -235,16 +234,14 @@ fun AppShell(
             }
             Box(
                 Modifier.fillMaxSize().background(Color.Black)
-                    .focusRequester(mediaFocus).focusable()
-                    .pointerInput(Unit) {
-                        // 保留子控件手势，在 Final 阶段消费空白区事件，防止穿透聊天。
-                        awaitPointerEventScope {
-                            while (true) {
-                                awaitPointerEvent(PointerEventPass.Final).changes.forEach { it.consume() }
-                            }
-                        }
-                    },
+                    .focusRequester(mediaFocus).focusable(),
             ) {
+                // 遮挡层与播放器是兄弟节点，不在 Slider 的事件传播链中消费手势。
+                Box(Modifier.fillMaxSize().pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                    }
+                })
                 MediaViewer(
                     ref = media,
                     onClose = viewModel::closeMedia,
