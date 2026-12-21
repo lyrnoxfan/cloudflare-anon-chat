@@ -1,6 +1,6 @@
 # 轻聊 Qingliao
 
-[![Android](https://img.shields.io/badge/Android-2.0.0--alpha3-3DDC84?logo=android&logoColor=white)](android/)
+[![Android](https://img.shields.io/badge/Android-2.0.0-3DDC84?logo=android&logoColor=white)](android/)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)](android/)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white)](src/)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -13,7 +13,7 @@
 
 | 平台 | 获取方式 |
 | --- | --- |
-| Android | [Releases · android-v2.0.0-alpha3](https://github.com/lyrnoxfan/qingliao-android/releases/tag/android-v2.0.0-alpha3)（2.0 Compose 客户端，debug 签名测试包） |
+| Android | [Releases · android-v2.0.0](https://github.com/lyrnoxfan/qingliao-android/releases/tag/android-v2.0.0)（2.0 正式版，release 签名包） |
 | Web | 直接访问 [chat.lyrnox.com](https://chat.lyrnox.com/) |
 
 Android 安装包同时附带 `apk-manifest.txt`、`signature.txt`、`SHA256SUMS.txt` 与 `source-commit.txt`，可用于校验版本、签名和源码来源。
