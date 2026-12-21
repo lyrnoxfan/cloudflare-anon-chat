@@ -7,17 +7,38 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lyrnox.qingliao.core.ui.QingliaoTheme as AppTheme
+import com.lyrnox.qingliao.ui.AppShell
+import com.lyrnox.qingliao.ui.navigation.AppShellViewModel as ShellViewModel
+import com.lyrnox.qingliao.ui.navigation.parseRoomDeepLink
 
+/**
+ * 2.0 单 Activity 宿主：
+ * - 依赖全部来自 QingliaoApplication.container（唯一 OkHttpClient / Room / Repository）；
+ * - 启动迁移与 AuthRepository.restore() 由 AppShellViewModel 驱动；
+ * - 主题三档（跟随系统 / 浅色 / 深色）立即生效并同步状态栏、导航栏图标明暗；
+ * - 深链 `https://chat.lyrnox.com/?room=<id>` 交给 AppShellViewModel.pendingJoinRoom。
+ */
 class MainActivity : ComponentActivity() {
+
+    private lateinit var shellViewModel: ShellViewModel
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val vm = ViewModelProvider(this)[MainViewModel::class.java]
-        handleDeepLink(intent, vm)
+        val container = (application as QingliaoApplication).container
+        shellViewModel = ViewModelProvider(
+            this,
+            ShellViewModel.factory(container),
+        )[ShellViewModel::class.java]
+        handleDeepLink(intent)
         setContent {
-            val dark = when (vm.themeMode) {
+            val state by shellViewModel.state.collectAsStateWithLifecycle()
+            val dark = when (state.themeMode) {
                 1 -> false
                 2 -> true
                 else -> isSystemInDarkTheme()
@@ -27,20 +48,32 @@ class MainActivity : ComponentActivity() {
                 controller.isAppearanceLightStatusBars = !dark
                 controller.isAppearanceLightNavigationBars = !dark
             }
-            QingliaoTheme(darkTheme = dark) { QingliaoApp(vm) }
+            AppTheme(darkTheme = dark) {
+                AppShell(viewModel = shellViewModel)
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        shellViewModel.onAppForeground()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            shellViewModel.onAppBackground()
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleDeepLink(intent, ViewModelProvider(this)[MainViewModel::class.java])
+        handleDeepLink(intent)
     }
 
-    private fun handleDeepLink(intent: Intent?, vm: MainViewModel) {
-        val data = intent?.data ?: return
-        if (data.host != "chat.lyrnox.com") return
-        val room = data.getQueryParameter("room")?.trim().orEmpty()
-        if (room.matches(Regex("[A-Za-z0-9-]{1,80}"))) vm.pendingJoinRoom = room
+    private fun handleDeepLink(intent: Intent?) {
+        val roomId = parseRoomDeepLink(intent?.data) ?: return
+        shellViewModel.requestJoinRoom(roomId)
     }
 }

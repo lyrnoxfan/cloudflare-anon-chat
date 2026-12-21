@@ -2,20 +2,36 @@ package com.lyrnox.qingliao
 
 import android.content.Context
 import android.util.Base64
-import org.json.JSONArray
+import androidx.room.withTransaction
+import com.lyrnox.qingliao.core.storage.AppDatabase
+import com.lyrnox.qingliao.core.storage.AppPreferences
+import com.lyrnox.qingliao.core.storage.entity.ConversationEntity
+import com.lyrnox.qingliao.core.storage.entity.FriendEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 
-/** 本地会话 / 好友通讯录（SharedPreferences JSON），兼容 0.5 的数据键名。 */
+/**
+ * 兼容 1.x 的同步门面：数据实际落在 Room v1（`qingliao.db`）与 `qingliao_app`。
+ *
+ * - 旧方法签名与语义保留；所有 Room/Keystore 访问都切到 IO 线程执行，避免主线程查询异常。
+ * - 迁移由 `AppContainer.start()` / `LegacyPrefsMigrator` / `StorageGate` 负责；
+ *   本门面不自行触发迁移、不做旧 JSON 双源回退（FAILED 时由 StorageGate 阻断入口并可 retry）。
+ * - 口令经 `CredentialCipher` 加密存储；读取时解密失败按空口令处理。
+ * - 删除会话只删会话行，不删好友；删除好友才同时删除好友行与会话行。
+ */
 class Store(context: Context) {
-    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val db = AppDatabase.getInstance(appContext)
+    private val prefs = AppPreferences(appContext)
+    private val conversations = db.conversationDao()
+    private val friendsDao = db.friendDao()
 
     companion object {
         const val LOBBY_ID = "lobby"
         const val LOBBY_NAME = "公共大厅"
         const val LOBBY_PREVIEW = "公开大厅 · 所有在线的人"
         const val MAX_UNREAD = 9999
-        private const val PREFS = "qingliao_conversations"
-        private const val KEY_STATE = "state"
         private const val FRIEND_ROOM_SUFFIX = "的好友房"
 
         private val CHAT_ORDER: Comparator<Conversation> =
@@ -26,152 +42,109 @@ class Store(context: Context) {
                 .thenBy { it.roomId }
     }
 
-    private fun read(): JSONObject {
-        val raw = try { prefs.getString(KEY_STATE, "") } catch (_: Exception) { "" }
-        val state = try { if (raw.isNullOrEmpty()) JSONObject() else JSONObject(raw) } catch (_: Exception) { JSONObject() }
-        if (state.opt("profile") !is JSONObject) put(state, "profile", JSONObject())
-        if (state.opt("friends") !is JSONArray) put(state, "friends", JSONArray())
-        if (state.opt("rooms") !is JSONArray) put(state, "rooms", JSONArray())
-        return state
+    private fun <T> io(block: () -> T): T = runBlocking(Dispatchers.IO) { block() }
+
+    private fun <T> tx(block: suspend () -> T): T = runBlocking(Dispatchers.IO) {
+        db.withTransaction { block() }
     }
 
-    private fun write(state: JSONObject) {
-        try { prefs.edit().putString(KEY_STATE, state.toString()).apply() } catch (_: Exception) {}
-    }
+    private fun toLegacy(e: ConversationEntity): Conversation = Conversation(
+        roomId = e.roomId,
+        name = e.name,
+        kind = e.kind,
+        preview = e.preview,
+        time = e.lastMessageAt,
+        unread = e.unreadCount.coerceIn(0, MAX_UNREAD),
+        password = decryptPassword(e.passwordCipher),
+        pinned = e.pinned,
+        muted = e.muted,
+        archived = e.archived,
+        lastMessageId = e.lastMessageId,
+    )
 
-    /** 只接受真正的字符串；显式 null / 数字不会被 optString 变成 "null" 或数字文本。 */
-    private fun str(o: JSONObject?, key: String): String {
-        val v = o?.opt(key) ?: return ""
-        return if (v is String) v else ""
-    }
-
-    /** 数值字段容错：支持数字与数字字符串，NaN/Infinity/非法值回落为 0。 */
-    private fun num(o: JSONObject?, key: String): Long {
-        val v = o?.opt(key) ?: return 0L
-        return when (v) {
-            is Number -> {
-                val d = v.toDouble()
-                if (d.isNaN() || d.isInfinite()) 0L else v.toLong()
-            }
-            is String -> v.trim().toLongOrNull() ?: 0L
-            else -> 0L
+    private fun encryptPassword(plain: String): String {
+        if (plain.isEmpty()) return ""
+        return try {
+            prefs.cipher.encrypt(plain)
+        } catch (_: Exception) {
+            ""
         }
     }
 
-    private fun bool(o: JSONObject?, key: String): Boolean {
-        val v = o?.opt(key) ?: return false
-        return when (v) {
-            is Boolean -> v
-            is Number -> {
-                val d = v.toDouble()
-                !d.isNaN() && d != 0.0
-            }
-            is String -> v.trim().equals("true", true) || v.trim() == "1"
-            else -> false
+    private fun decryptPassword(cipherText: String): String {
+        if (cipherText.isEmpty()) return ""
+        return try {
+            prefs.cipher.decrypt(cipherText) ?: ""
+        } catch (_: Exception) {
+            ""
         }
     }
 
-    /** 未读统一钳制在 0..MAX_UNREAD，避免负数或 Int 溢出。 */
-    private fun unreadOf(o: JSONObject?): Int {
-        val v = num(o, "unread")
-        if (v <= 0L) return 0
-        return if (v >= MAX_UNREAD) MAX_UNREAD else v.toInt()
-    }
+    private fun friendDisplayName(f: FriendEntity): String =
+        f.note.ifBlank { f.name }.ifBlank { f.roomId }
 
-    private fun toConversation(o: JSONObject, id: String, kind: String): Conversation {
-        val rawName = str(o, "name")
-        val name = if (kind == "friend") str(o, "note").ifBlank { rawName } else rawName
-        return Conversation(
-            roomId = id,
-            name = name,
-            kind = kind,
-            preview = str(o, "lastText"),
-            time = num(o, "lastAt"),
-            unread = unreadOf(o),
-            password = str(o, "password"),
-            pinned = bool(o, "pinned"),
-            muted = bool(o, "muted"),
-            archived = bool(o, "archived"),
-            lastMessageId = str(o, "lastMessageId")
-        )
-    }
+    @Synchronized fun nickname(): String = prefs.nickname()
 
-    @Synchronized fun nickname(): String = (read().optJSONObject("profile") ?: JSONObject()).let { str(it, "nickname") }
-    @Synchronized fun themeMode(): Int = num(read(), "themeMode").toInt().coerceIn(0, 2)
+    @Synchronized fun themeMode(): Int = prefs.themeMode()
 
     @Synchronized fun setThemeMode(v: Int) {
-        val s = read(); put(s, "themeMode", v.coerceIn(0, 2)); write(s)
+        io { prefs.setThemeMode(v) }
     }
 
-    @Synchronized fun identity(): String = (read().optJSONObject("profile") ?: JSONObject()).let { str(it, "identity") }
+    @Synchronized fun identity(): String = prefs.identity()
+
     @Synchronized fun setNickname(v: String) {
-        val s = read(); val p = s.optJSONObject("profile") ?: JSONObject().also { put(s, "profile", it) }
-        put(p, "nickname", v); write(s)
+        io { prefs.setNickname(v) }
     }
+
+    /** 兼容旧调用：清空 identity 即视为主动退出，同时置 explicit_sign_out=true。 */
     @Synchronized fun setIdentity(v: String) {
-        val s = read(); val p = s.optJSONObject("profile") ?: JSONObject().also { put(s, "profile", it) }
-        put(p, "identity", v); write(s)
+        io {
+            if (v.isEmpty()) {
+                prefs.signOut()
+            } else {
+                prefs.setIdentity(v)
+                prefs.markSignedIn()
+            }
+        }
     }
 
-    @Synchronized fun chats(archived: Boolean = false): List<Conversation> {
-        val s = read()
+    @Synchronized fun chats(archived: Boolean = false): List<Conversation> = io {
+        val rows = if (archived) conversations.getArchivedBlocking() else conversations.getActiveBlocking()
+        rows.map(::toLegacy)
+    }
+
+    /** 联系人列表：包含已归档好友（归档只影响会话列表）。 */
+    @Synchronized fun friends(): List<Conversation> = io {
         val out = ArrayList<Conversation>()
-        if (!archived) {
-            out.add(Conversation(
-                roomId = LOBBY_ID, name = LOBBY_NAME, kind = "lobby",
-                preview = str(s, "lobbyPreview").ifEmpty { LOBBY_PREVIEW },
-                time = num(s, "lobbyAt"), unread = 0,
-                lastMessageId = str(s, "lobbyLastMessageId")
-            ))
-        }
-        val seen = HashSet<String>()
-        val friends = s.optJSONArray("friends") ?: JSONArray()
-        for (i in 0 until friends.length()) {
-            val o = friends.optJSONObject(i) ?: continue
-            val id = str(o, "roomId")
-            if (id.isEmpty() || id == LOBBY_ID || !seen.add(id)) continue
-            if (bool(o, "archived") != archived) continue
-            out.add(toConversation(o, id, "friend"))
-        }
-        val rooms = s.optJSONArray("rooms") ?: JSONArray()
-        for (i in 0 until rooms.length()) {
-            val o = rooms.optJSONObject(i) ?: continue
-            val id = str(o, "roomId")
-            if (id.isEmpty() || id == LOBBY_ID || !seen.add(id)) continue
-            if (bool(o, "archived") != archived) continue
-            out.add(toConversation(o, id, "room"))
+        for (f in friendsDao.getAllBlocking()) {
+            val c = conversations.getByIdBlocking(f.roomId)
+            val display = friendDisplayName(f)
+            if (c != null) {
+                out.add(toLegacy(c).copy(kind = "friend", name = display))
+            } else {
+                out.add(
+                    Conversation(
+                        roomId = f.roomId,
+                        name = display,
+                        kind = "friend",
+                        preview = "",
+                        time = 0L,
+                        unread = 0,
+                        password = decryptPassword(f.passwordCipher),
+                        pinned = false,
+                        muted = false,
+                        archived = false,
+                        lastMessageId = "",
+                    ),
+                )
+            }
         }
         out.sortWith(CHAT_ORDER)
-        return out
+        out
     }
 
-    /** 联系人列表：包含已归档好友（归档只影响会话列表），按去重后的好友记录排序。 */
-    @Synchronized fun friends(): List<Conversation> {
-        val s = read()
-        val out = ArrayList<Conversation>()
-        val seen = HashSet<String>()
-        val arr = s.optJSONArray("friends") ?: JSONArray()
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val id = str(o, "roomId")
-            if (id.isEmpty() || id == LOBBY_ID || !seen.add(id)) continue
-            out.add(toConversation(o, id, "friend"))
-        }
-        out.sortWith(CHAT_ORDER)
-        return out
-    }
-
-    @Synchronized fun friendCount(): Int {
-        val arr = read().optJSONArray("friends") ?: return 0
-        val seen = HashSet<String>()
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val id = str(o, "roomId")
-            if (id.isEmpty() || id == LOBBY_ID) continue
-            seen.add(id)
-        }
-        return seen.size
-    }
+    @Synchronized fun friendCount(): Int = io { friendsDao.getAllBlocking().size }
 
     @Synchronized fun archived(): List<Conversation> = chats(true)
     @Synchronized fun archivedChats(): List<Conversation> = chats(true)
@@ -179,90 +152,134 @@ class Store(context: Context) {
 
     @Synchronized fun addFriend(roomId: String, name: String, password: String) {
         if (roomId.isEmpty() || roomId == LOBBY_ID) return
-        val s = read(); val arr = s.optJSONArray("friends") ?: JSONArray()
-        var found = false
-        for (i in 0 until arr.length()) {
-            val f = arr.optJSONObject(i) ?: continue
-            if (str(f, "roomId") != roomId) continue
-            put(f, "name", name); put(f, "password", password); found = true
-        }
-        if (!found) {
-            val f = JSONObject()
+        tx {
             val now = System.currentTimeMillis()
-            put(f, "roomId", roomId); put(f, "name", name); put(f, "note", "")
-            put(f, "password", password); put(f, "addedAt", now)
-            put(f, "lastAt", now); put(f, "lastText", "")
-            put(f, "unread", 0); put(f, "pinned", false); put(f, "muted", false)
-            put(f, "archived", false); put(f, "lastMessageId", "")
-            arr.put(f)
+            val passwordCipher = encryptPassword(password)
+            val existingFriend = friendsDao.getById(roomId)
+            val friend = existingFriend?.copy(name = name, passwordCipher = passwordCipher)
+                ?: FriendEntity(roomId, name, "", now, passwordCipher)
+            friendsDao.upsert(friend)
+            val existingConv = conversations.getById(roomId)
+            val display = friendDisplayName(friend)
+            val base = existingConv ?: ConversationEntity(
+                roomId = roomId,
+                name = display,
+                kind = "friend",
+                preview = "",
+                lastMessageAt = now,
+                lastMessageId = "",
+                unreadCount = 0,
+                passwordCipher = passwordCipher,
+                pinned = false,
+                muted = false,
+                archived = false,
+                updatedAt = now,
+            )
+            conversations.upsert(base.copy(name = display, kind = "friend", passwordCipher = passwordCipher, updatedAt = now))
         }
-        put(s, "friends", arr); write(s)
     }
 
     @Synchronized fun friendNote(roomId: String): String {
         if (roomId.isEmpty() || roomId == LOBBY_ID) return ""
-        val f = find(read().optJSONArray("friends") ?: JSONArray(), roomId) ?: return ""
-        return str(f, "note")
+        return io { friendsDao.getByIdBlocking(roomId)?.note ?: "" }
     }
 
     @Synchronized fun setFriendNote(roomId: String, note: String) {
         if (roomId.isEmpty() || roomId == LOBBY_ID) return
-        val s = read(); val arr = s.optJSONArray("friends") ?: return
-        var changed = false
-        for (i in 0 until arr.length()) {
-            val f = arr.optJSONObject(i) ?: continue
-            if (str(f, "roomId") != roomId) continue
-            if (f.opt("note") != note) { put(f, "note", note); changed = true }
+        tx {
+            val f = friendsDao.getById(roomId) ?: return@tx
+            if (f.note != note) friendsDao.upsert(f.copy(note = note))
+            val display = friendDisplayName(f.copy(note = note))
+            val now = System.currentTimeMillis()
+            val c = conversations.getById(roomId)
+            if (c != null) {
+                if (c.name != display || c.kind != "friend") {
+                    conversations.upsert(c.copy(name = display, kind = "friend", updatedAt = now))
+                }
+            } else {
+                conversations.upsert(
+                    ConversationEntity(
+                        roomId = roomId,
+                        name = display,
+                        kind = "friend",
+                        preview = "",
+                        lastMessageAt = f.addedAt,
+                        lastMessageId = "",
+                        unreadCount = 0,
+                        passwordCipher = f.passwordCipher,
+                        pinned = false,
+                        muted = false,
+                        archived = false,
+                        updatedAt = now,
+                    ),
+                )
+            }
         }
-        if (changed) write(s)
     }
 
+    /** 删除好友：同时删除好友行与对应会话行（不调用服务端）。 */
     @Synchronized fun removeFriend(roomId: String) {
         if (roomId.isEmpty() || roomId == LOBBY_ID) return
-        val s = read(); val arr = s.optJSONArray("friends") ?: return
-        var changed = false
-        for (i in arr.length() - 1 downTo 0) {
-            val o = arr.optJSONObject(i) ?: continue
-            if (str(o, "roomId") == roomId) { arr.remove(i); changed = true }
+        tx {
+            friendsDao.delete(roomId)
+            conversations.delete(roomId)
         }
-        if (changed) write(s)
     }
 
     @Synchronized fun touchRoom(roomId: String, name: String, password: String) {
         if (roomId.isEmpty() || roomId == LOBBY_ID) return
-        val s = read()
-        val friends = s.optJSONArray("friends") ?: JSONArray()
-        if (find(friends, roomId) != null) {
-            var changed = false
-            for (i in 0 until friends.length()) {
-                val f = friends.optJSONObject(i) ?: continue
-                if (str(f, "roomId") != roomId) continue
-                if (str(f, "name") != name) { put(f, "name", name); changed = true }
-                if (str(f, "password") != password) { put(f, "password", password); changed = true }
+        tx {
+            val now = System.currentTimeMillis()
+            val passwordCipher = encryptPassword(password)
+            val f = friendsDao.getById(roomId)
+            if (f != null) {
+                if (f.name != name || f.passwordCipher != passwordCipher) {
+                    friendsDao.upsert(f.copy(name = name, passwordCipher = passwordCipher))
+                }
+                val display = friendDisplayName(f.copy(name = name))
+                val c = conversations.getById(roomId)
+                val base = c ?: ConversationEntity(
+                    roomId = roomId,
+                    name = display,
+                    kind = "friend",
+                    preview = "",
+                    lastMessageAt = 0L,
+                    lastMessageId = "",
+                    unreadCount = 0,
+                    passwordCipher = passwordCipher,
+                    pinned = false,
+                    muted = false,
+                    archived = false,
+                    updatedAt = now,
+                )
+                if (base.name != display || base.kind != "friend" || base.passwordCipher != passwordCipher) {
+                    conversations.upsert(base.copy(name = display, kind = "friend", passwordCipher = passwordCipher, updatedAt = now))
+                }
+            } else {
+                val c = conversations.getById(roomId)
+                if (c != null) {
+                    if (c.name != name || c.passwordCipher != passwordCipher) {
+                        conversations.upsert(c.copy(name = name, passwordCipher = passwordCipher, updatedAt = now))
+                    }
+                } else {
+                    conversations.upsert(
+                        ConversationEntity(
+                            roomId = roomId,
+                            name = name,
+                            kind = "room",
+                            preview = "",
+                            lastMessageAt = 0L,
+                            lastMessageId = "",
+                            unreadCount = 0,
+                            passwordCipher = passwordCipher,
+                            pinned = false,
+                            muted = false,
+                            archived = false,
+                            updatedAt = now,
+                        ),
+                    )
+                }
             }
-            if (changed) write(s)
-            return
-        }
-        val rooms = s.optJSONArray("rooms") ?: JSONArray()
-        var found = false
-        var changed = false
-        for (i in 0 until rooms.length()) {
-            val r = rooms.optJSONObject(i) ?: continue
-            if (str(r, "roomId") != roomId) continue
-            found = true
-            if (str(r, "name") != name) { put(r, "name", name); changed = true }
-            if (str(r, "password") != password) { put(r, "password", password); changed = true }
-        }
-        if (!found) {
-            val r = JSONObject()
-            put(r, "roomId", roomId); put(r, "name", name); put(r, "password", password)
-            put(r, "lastText", ""); put(r, "lastAt", 0L); put(r, "unread", 0)
-            put(r, "pinned", false); put(r, "muted", false); put(r, "archived", false); put(r, "lastMessageId", "")
-            rooms.put(r)
-            put(s, "rooms", rooms)
-            write(s)
-        } else if (changed) {
-            write(s)
         }
     }
 
@@ -278,96 +295,93 @@ class Store(context: Context) {
 
     private fun applyMessage(roomId: String, preview: String, at: Long, incoming: Boolean, messageId: String) {
         if (roomId.isEmpty()) return
-        val s = read()
-        if (roomId == LOBBY_ID) {
-            val oldId = str(s, "lobbyLastMessageId")
-            if (messageId.isNotEmpty() && messageId == oldId) return
-            if (at < num(s, "lobbyAt")) return
-            put(s, "lobbyPreview", preview); put(s, "lobbyAt", at)
-            if (messageId.isNotEmpty()) put(s, "lobbyLastMessageId", messageId)
-            write(s); return
+        tx {
+            val now = System.currentTimeMillis()
+            if (roomId == LOBBY_ID) {
+                val c = conversations.getById(LOBBY_ID) ?: ConversationEntity(
+                    roomId = LOBBY_ID,
+                    name = LOBBY_NAME,
+                    kind = "lobby",
+                    preview = LOBBY_PREVIEW,
+                    lastMessageAt = 0L,
+                    lastMessageId = "",
+                    unreadCount = 0,
+                    passwordCipher = "",
+                    pinned = false,
+                    muted = false,
+                    archived = false,
+                    updatedAt = now,
+                )
+                if (messageId.isNotEmpty() && messageId == c.lastMessageId) return@tx
+                if (at < c.lastMessageAt) return@tx
+                conversations.upsert(
+                    c.copy(
+                        preview = preview,
+                        lastMessageAt = at,
+                        lastMessageId = if (messageId.isNotEmpty()) messageId else c.lastMessageId,
+                        unreadCount = 0,
+                        updatedAt = now,
+                    ),
+                )
+                return@tx
+            }
+            val c = conversations.getById(roomId)
+            if (c == null) {
+                conversations.upsert(
+                    ConversationEntity(
+                        roomId = roomId,
+                        name = roomId,
+                        kind = "room",
+                        preview = preview,
+                        lastMessageAt = at,
+                        lastMessageId = if (messageId.isNotEmpty()) messageId else "",
+                        unreadCount = if (incoming) 1 else 0,
+                        passwordCipher = "",
+                        pinned = false,
+                        muted = false,
+                        archived = false,
+                        updatedAt = now,
+                    ),
+                )
+                return@tx
+            }
+            if (messageId.isNotEmpty() && messageId == c.lastMessageId) return@tx
+            if (at < c.lastMessageAt) return@tx
+            val cur = c.unreadCount.coerceIn(0, MAX_UNREAD)
+            val unread = if (incoming) (if (cur >= MAX_UNREAD) MAX_UNREAD else cur + 1) else cur
+            conversations.upsert(
+                c.copy(
+                    preview = preview,
+                    lastMessageAt = at,
+                    lastMessageId = if (messageId.isNotEmpty()) messageId else c.lastMessageId,
+                    unreadCount = unread,
+                    updatedAt = now,
+                ),
+            )
         }
-        var rec = find(s.optJSONArray("friends") ?: JSONArray(), roomId)
-        if (rec == null) rec = find(s.optJSONArray("rooms") ?: JSONArray(), roomId)
-        if (rec == null) {
-            val rooms = s.optJSONArray("rooms") ?: JSONArray()
-            rec = JSONObject()
-            put(rec, "roomId", roomId); put(rec, "name", roomId); put(rec, "password", "")
-            put(rec, "lastText", ""); put(rec, "lastAt", 0L); put(rec, "unread", 0)
-            put(rec, "pinned", false); put(rec, "muted", false); put(rec, "archived", false); put(rec, "lastMessageId", "")
-            rooms.put(rec); put(s, "rooms", rooms)
-        }
-        val oldId = str(rec, "lastMessageId")
-        if (messageId.isNotEmpty() && messageId == oldId) return
-        if (at < num(rec, "lastAt")) return
-        put(rec, "lastText", preview); put(rec, "lastAt", at)
-        if (messageId.isNotEmpty()) put(rec, "lastMessageId", messageId)
-        if (incoming) {
-            val cur = unreadOf(rec)
-            put(rec, "unread", if (cur >= MAX_UNREAD) MAX_UNREAD else cur + 1)
-        }
-        write(s)
     }
 
     @Synchronized fun markRead(roomId: String) {
         if (roomId.isEmpty() || roomId == LOBBY_ID) return
-        val s = read()
-        var changed = false
-        for (key in arrayOf("friends", "rooms")) {
-            val arr = s.optJSONArray(key) ?: continue
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                if (str(o, "roomId") != roomId) continue
-                if (num(o, "unread") != 0L) { put(o, "unread", 0); changed = true }
-            }
-        }
-        if (changed) write(s)
+        io { conversations.markReadBlocking(roomId, System.currentTimeMillis()) }
     }
 
     @Synchronized fun markUnread(roomId: String) {
         if (roomId.isEmpty() || roomId == LOBBY_ID) return
-        val s = read()
-        var changed = false
-        for (key in arrayOf("friends", "rooms")) {
-            val arr = s.optJSONArray(key) ?: continue
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                if (str(o, "roomId") != roomId) continue
-                if (num(o, "unread") < 1L) { put(o, "unread", 1); changed = true }
-            }
-        }
-        if (changed) write(s)
+        io { conversations.markUnreadBlocking(roomId, System.currentTimeMillis()) }
     }
 
-    @Synchronized fun totalUnread(): Int {
-        val s = read()
-        val seen = HashSet<String>()
-        var total = 0L
-        for (key in arrayOf("friends", "rooms")) {
-            val arr = s.optJSONArray(key) ?: continue
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val id = str(o, "roomId")
-                if (id.isEmpty() || id == LOBBY_ID || !seen.add(id)) continue
-                total += unreadOf(o)
-                if (total >= Int.MAX_VALUE.toLong()) return Int.MAX_VALUE
-            }
+    @Synchronized fun totalUnread(): Int = io {
+        val total = conversations.totalUnreadBlocking()
+        when {
+            total <= 0L -> 0
+            total >= Int.MAX_VALUE.toLong() -> Int.MAX_VALUE
+            else -> total.toInt()
         }
-        return total.toInt()
     }
 
     @Synchronized fun markAllRead() {
-        val s = read()
-        var changed = false
-        for (key in arrayOf("friends", "rooms")) {
-            val arr = s.optJSONArray(key) ?: continue
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                if (str(o, "roomId") == LOBBY_ID) continue
-                if (num(o, "unread") != 0L) { put(o, "unread", 0); changed = true }
-            }
-        }
-        if (changed) write(s)
+        io { conversations.markAllReadBlocking(System.currentTimeMillis()) }
     }
 
     @Synchronized fun setPinned(roomId: String, v: Boolean) = setFlag(roomId, "pinned", v)
@@ -376,108 +390,95 @@ class Store(context: Context) {
 
     private fun setFlag(roomId: String, key: String, v: Boolean) {
         if (roomId.isEmpty() || roomId == LOBBY_ID) return
-        val s = read()
-        var changed = false
-        for (arrKey in arrayOf("friends", "rooms")) {
-            val arr = s.optJSONArray(arrKey) ?: continue
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                if (str(o, "roomId") != roomId) continue
-                if (bool(o, key) != v || o.opt(key) !is Boolean) { put(o, key, v); changed = true }
+        val now = System.currentTimeMillis()
+        io {
+            when (key) {
+                "pinned" -> conversations.setPinnedBlocking(roomId, v, now)
+                "muted" -> conversations.setMutedBlocking(roomId, v, now)
+                "archived" -> conversations.setArchivedBlocking(roomId, v, now)
             }
         }
-        if (changed) write(s)
     }
 
+    /** 删除会话只删会话行，保留好友通讯录记录。 */
     @Synchronized fun removeConversation(roomId: String) {
         if (roomId.isEmpty() || roomId == LOBBY_ID) return
-        val s = read()
-        var changed = false
-        for (key in arrayOf("friends", "rooms")) {
-            val arr = s.optJSONArray(key) ?: continue
-            for (i in arr.length() - 1 downTo 0) {
-                val o = arr.optJSONObject(i) ?: continue
-                if (str(o, "roomId") == roomId) { arr.remove(i); changed = true }
-            }
-        }
-        if (changed) write(s)
+        io { conversations.deleteBlocking(roomId) }
     }
 
-    @Synchronized fun ownFriendCode(): String = str(read(), "ownFriendCode")
-    @Synchronized fun ownFriendRoomId(): String = str(read(), "ownFriendRoomId")
-    @Synchronized fun ownFriendPassword(): String = str(read(), "ownFriendPassword")
+    @Synchronized fun ownFriendCode(): String = io { prefs.ownFriendCode() ?: "" }
+
+    @Synchronized fun ownFriendRoomId(): String = prefs.ownFriendRoomId()
+
+    @Synchronized fun ownFriendPassword(): String = io { prefs.ownFriendPassword() ?: "" }
 
     @Synchronized fun setOwnFriendCode(roomId: String, name: String, password: String) {
-        val s = read()
-        put(s, "ownFriendRoomId", roomId); put(s, "ownFriendName", name)
-        put(s, "ownFriendPassword", password); put(s, "ownFriendCode", FriendCode.encode(roomId, name, password))
-        write(s)
+        io {
+            try {
+                prefs.setOwnFriend(roomId, name, password, FriendCode.encode(roomId, name, password))
+            } catch (_: Exception) {
+            }
+        }
     }
 
-    /** 0.5 以前每次点「我的好友码」都新建一个同名房：只清同名「…的好友房」重复项，不动其他正常房间。 */
+    /** 与 1.3.3 等价的好友房重复修复；只处理 kind=room，不碰好友记录。 */
     @Synchronized fun repairLegacyFriendRooms() {
-        val s = read(); val rooms = s.optJSONArray("rooms") ?: return
-        if (rooms.length() == 0) return
-        val own = str(s, "ownFriendRoomId")
-        var chosen = if (own.isNotEmpty()) find(rooms, own) else null
-        if (chosen == null) {
-            val candidates = ArrayList<JSONObject>()
-            val nameCounts = HashMap<String, Int>()
-            for (i in 0 until rooms.length()) {
-                val o = rooms.optJSONObject(i) ?: continue
-                if (str(o, "roomId").isEmpty()) continue
-                val roomName = str(o, "name")
-                if (!roomName.endsWith(FRIEND_ROOM_SUFFIX) || str(o, "password").isEmpty()) continue
-                candidates.add(o)
-                nameCounts[roomName] = (nameCounts[roomName] ?: 0) + 1
-            }
-            if (candidates.isNotEmpty()) {
-                val hasDuplicate = candidates.any { (nameCounts[str(it, "name")] ?: 0) > 1 }
-                if (hasDuplicate) {
-                    var bestCount = 0
-                    for (o in candidates) {
-                        val c = nameCounts[str(o, "name")] ?: 0
-                        if (c >= bestCount) { bestCount = c; chosen = o }
+        var updateOwn: Pair<String, String>? = null
+        var selectedId: String? = null
+        tx {
+            val rooms = conversations.getByKindBlocking("room")
+            if (rooms.isEmpty()) return@tx
+            val own = prefs.ownFriendRoomId()
+            var chosen: ConversationEntity? = if (own.isNotEmpty()) rooms.firstOrNull { it.roomId == own } else null
+            if (chosen == null) {
+                val candidates = rooms.filter {
+                    it.roomId.isNotEmpty() && it.name.endsWith(FRIEND_ROOM_SUFFIX) &&
+                        decryptPassword(it.passwordCipher).isNotEmpty()
+                }
+                if (candidates.isNotEmpty()) {
+                    val counts = candidates.groupingBy { it.name }.eachCount()
+                    val hasDuplicate = candidates.any { (counts[it.name] ?: 0) > 1 }
+                    if (hasDuplicate) {
+                        var bestCount = 0
+                        for (c in candidates) {
+                            val cnt = counts[c.name] ?: 0
+                            if (cnt >= bestCount) {
+                                bestCount = cnt
+                                chosen = c
+                            }
+                        }
+                    } else {
+                        chosen = candidates.last()
                     }
-                } else {
-                    chosen = candidates.last()
+                }
+            }
+            val selected = chosen ?: return@tx
+            val id = selected.roomId
+            if (id.isEmpty()) return@tx
+            selectedId = id
+            val chosenName = selected.name
+            val chosenPwd = decryptPassword(selected.passwordCipher)
+            if (prefs.ownFriendCode().isNullOrEmpty()) {
+                updateOwn = chosenName to chosenPwd
+            }
+            val isFriendRoomName = chosenName.endsWith(FRIEND_ROOM_SUFFIX) &&
+                chosenName.length > FRIEND_ROOM_SUFFIX.length
+            for (r in rooms) {
+                if (r.roomId == id) continue
+                val sameFriendRoomName = isFriendRoomName && r.name == chosenName
+                if (sameFriendRoomName) conversations.delete(r.roomId)
+            }
+        }
+        val id = selectedId
+        val own = updateOwn
+        if (id != null && own != null) {
+            io {
+                try {
+                    prefs.setOwnFriend(id, own.first, own.second, FriendCode.encode(id, own.first, own.second))
+                } catch (_: Exception) {
                 }
             }
         }
-        val selected = chosen ?: return
-        val id = str(selected, "roomId")
-        if (id.isEmpty()) return
-        val chosenName = str(selected, "name")
-        val chosenPwd = str(selected, "password")
-        var changed = false
-        if (str(s, "ownFriendCode").isEmpty()) {
-            put(s, "ownFriendRoomId", id); put(s, "ownFriendName", chosenName)
-            put(s, "ownFriendPassword", chosenPwd)
-            put(s, "ownFriendCode", FriendCode.encode(id, chosenName, chosenPwd))
-            changed = true
-        }
-        val isFriendRoomName = chosenName.endsWith(FRIEND_ROOM_SUFFIX) && chosenName.length > FRIEND_ROOM_SUFFIX.length
-        for (i in rooms.length() - 1 downTo 0) {
-            val o = rooms.optJSONObject(i) ?: continue
-            if (o === selected) continue
-            val sameId = str(o, "roomId") == id
-            val sameFriendRoomName = isFriendRoomName && str(o, "name") == chosenName
-            if (sameId || sameFriendRoomName) { rooms.remove(i); changed = true }
-        }
-        if (changed) write(s)
-    }
-
-    private fun find(arr: JSONArray?, roomId: String): JSONObject? {
-        if (arr == null || roomId.isEmpty()) return null
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            if (str(o, "roomId") == roomId) return o
-        }
-        return null
-    }
-
-    private fun put(o: JSONObject, key: String, v: Any?) {
-        try { o.put(key, v) } catch (_: Exception) {}
     }
 }
 

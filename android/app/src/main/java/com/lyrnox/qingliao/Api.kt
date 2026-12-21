@@ -3,64 +3,45 @@ package com.lyrnox.qingliao
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.lyrnox.qingliao.core.network.ApiClient
+import com.lyrnox.qingliao.core.network.ApiConstants
+import com.lyrnox.qingliao.core.network.ApiException as NetApiException
+import com.lyrnox.qingliao.core.network.ApiMessage
+import com.lyrnox.qingliao.core.network.QingliaoApi as CoreQingliaoApi
+import com.lyrnox.qingliao.core.network.UploadRequest
+import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.Cookie
-import okhttp3.CookieJar
-import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody
-import okhttp3.RequestBody.Companion.toRequestBody
-import okio.BufferedSink
-import okio.source
-import java.io.File
-import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
-import java.util.concurrent.TimeUnit
 
-/** 轻聊 HTTP / WebSocket 客户端（与现有 Cloudflare 后端接口一致，不改后端）。 */
+/**
+ * 1.x 兼容门面：旧方法签名/返回类型保持不变（MainViewModel 与基线测试继续可用），
+ * 内部委托 `core.network.ApiClient`。新代码直接使用 core.network.QingliaoApi。
+ */
 class QingliaoApi(context: Context) {
     companion object {
-        const val BASE = "https://chat.lyrnox.com"
-        private val JSON = "application/json; charset=utf-8".toMediaType()
+        const val BASE = ApiConstants.BASE
     }
 
     private val appContext = context.applicationContext
-    private val prefs = context.getSharedPreferences("qingliao_auth", Context.MODE_PRIVATE)
+    private val coreApi = ApiClient(appContext)
     private val mediaCache = object : LinkedHashMap<String, ByteArray>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?): Boolean = size > 24
     }
-    private val cookies = ArrayList<Cookie>()
 
-    init {
-        val saved = prefs.getString("cookie", "")
-        if (!saved.isNullOrEmpty()) {
-            Cookie.parse(BASE.toHttpUrl(), saved)?.let { cookies.add(it) }
-        }
+    /** 共享 OkHttpClient（旧代码用于直接发请求/WS）。 */
+    val client: OkHttpClient = coreApi.okHttpClient
+
+    private suspend fun <T> legacy(block: suspend () -> T): T = try {
+        block()
+    } catch (e: NetApiException) {
+        throw ApiException(e.status, e.message)
     }
-
-    val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .cookieJar(object : CookieJar {
-            override fun saveFromResponse(url: HttpUrl, list: List<Cookie>) {
-                for (c in list) {
-                    if (c.name == "chat") {
-                        cookies.clear()
-                        cookies.add(c)
-                        prefs.edit().putString("cookie", c.toString()).apply()
-                    }
-                }
-            }
-            override fun loadForRequest(url: HttpUrl): List<Cookie> = cookies.filter { it.matches(url) }
-        })
-        .build()
 
     fun clearMediaCache() {
         synchronized(mediaCache) { mediaCache.clear() }
@@ -68,87 +49,68 @@ class QingliaoApi(context: Context) {
 
     /** 清除本地会话 cookie（切换身份）。 */
     fun clearAuth() {
-        cookies.clear()
-        prefs.edit().remove("cookie").apply()
+        coreApi.clearAuth()
     }
 
-    private fun api(method: String, path: String, body: JSONObject? = null): JSONObject {
-        val b = Request.Builder().url(BASE + path).header("Origin", BASE)
-        if (body != null) b.post(body.toString().toRequestBody(JSON))
-        else if (method == "GET") b.get()
-        else b.post("{}".toRequestBody(JSON))
-        client.newCall(b.build()).execute().use { resp ->
-            val text = resp.body?.string() ?: ""
-            val json = try { if (text.isBlank()) JSONObject() else JSONObject(text) } catch (_: Exception) { null }
-            if (!resp.isSuccessful) throw ApiException(resp.code, json?.optString("error")?.ifBlank { "请求失败" } ?: "请求失败")
-            return json ?: JSONObject()
+    suspend fun getSession(): SessionInfo? = legacy {
+        coreApi.getSession()?.let { SessionInfo(it.id, it.nickname) }
+    }
+
+    suspend fun createSession(nickname: String): SessionInfo = legacy {
+        val s = coreApi.createSession(nickname)
+        SessionInfo(s.id, s.nickname)
+    }
+
+    suspend fun createRoom(name: String, password: String): RoomInfo = legacy {
+        val r = coreApi.createRoom(name, password)
+        RoomInfo(r.id, r.name, r.kind)
+    }
+
+    suspend fun joinRoom(roomId: String, password: String): RoomInfo = legacy {
+        val r = coreApi.joinRoom(roomId, password)
+        RoomInfo(r.id, r.name, r.kind)
+    }
+
+    suspend fun roomState(roomId: String): RoomInfo = legacy {
+        val r = coreApi.roomState(roomId)
+        RoomInfo(r.id, r.name, r.kind)
+    }
+
+    suspend fun history(roomId: String, before: String? = null): HistoryPage = legacy {
+        val page = coreApi.history(roomId, before)
+        HistoryPage(page.messages.map { toLegacyMessage(it) }, page.next)
+    }
+
+    suspend fun sendMessage(roomId: String, text: String): ChatMessage = legacy {
+        val msg = coreApi.sendMessage(roomId, text, UUID.randomUUID().toString())
+        toLegacyMessage(msg)
+    }
+
+    suspend fun deleteMessage(roomId: String, messageId: String) = legacy {
+        coreApi.deleteMessage(roomId, messageId)
+    }
+
+    suspend fun search(roomId: String, q: String): List<ChatMessage> = legacy {
+        coreApi.search(roomId, q).map { hit ->
+            ChatMessage(
+                id = hit.id,
+                nickname = hit.nickname,
+                kind = hit.kind,
+                text = hit.snippet,
+                created = hit.created,
+                mine = hit.mine,
+            )
         }
     }
-
-    suspend fun getSession(): SessionInfo? = withContext(Dispatchers.IO) {
-        try {
-            val j = api("GET", "/api/session")
-            SessionInfo(j.optString("id"), j.optString("nickname"))
-        } catch (e: ApiException) {
-            if (e.code == 401) null else throw e
-        }
-    }
-
-    suspend fun createSession(nickname: String): SessionInfo = withContext(Dispatchers.IO) {
-        val j = api("POST", "/api/session", JSONObject().put("nickname", nickname))
-        SessionInfo(j.optString("id"), j.optString("nickname"))
-    }
-
-    suspend fun createRoom(name: String, password: String): RoomInfo = withContext(Dispatchers.IO) {
-        val j = api("POST", "/api/rooms", JSONObject().put("name", name).put("password", password))
-        RoomInfo(j.optString("id"), j.optString("name", name), j.optString("kind", "private"))
-    }
-
-    suspend fun joinRoom(roomId: String, password: String): RoomInfo = withContext(Dispatchers.IO) {
-        val j = api("POST", "/api/r/$roomId/join", JSONObject().put("password", password))
-        RoomInfo(j.optString("id", roomId), j.optString("name", "私密房间"), j.optString("kind", "private"))
-    }
-
-    suspend fun roomState(roomId: String): RoomInfo = withContext(Dispatchers.IO) {
-        val j = api("GET", "/api/r/$roomId/state")
-        val r = j.optJSONObject("room") ?: JSONObject()
-        RoomInfo(r.optString("id", roomId), r.optString("name", ""), r.optString("kind", "private"))
-    }
-
-    suspend fun history(roomId: String, before: String? = null): HistoryPage = withContext(Dispatchers.IO) {
-        val path = "/api/r/$roomId/history" + (if (before.isNullOrEmpty()) "" else "?before=" + java.net.URLEncoder.encode(before, "UTF-8"))
-        val j = api("GET", path)
-        val arr = j.optJSONArray("messages") ?: org.json.JSONArray()
-        val list = ArrayList<ChatMessage>()
-        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { list.add(toMessage(it)) }
-        HistoryPage(list, if (j.isNull("next")) null else j.optString("next", ""))
-    }
-
-    suspend fun sendMessage(roomId: String, text: String): ChatMessage = withContext(Dispatchers.IO) {
-        val j = api("POST", "/api/r/$roomId/send", JSONObject().put("text", text).put("clientId", java.util.UUID.randomUUID().toString()))
-        toMessage(j.optJSONObject("message") ?: JSONObject())
-    }
-
-    suspend fun deleteMessage(roomId: String, messageId: String) = withContext(Dispatchers.IO) {
-        api("POST", "/api/r/$roomId/delete/$messageId")
-    }
-
-    suspend fun search(roomId: String, q: String): List<ChatMessage> = withContext(Dispatchers.IO) {
-        val j = api("GET", "/api/r/$roomId/search?q=" + java.net.URLEncoder.encode(q, "UTF-8"))
-        val arr = j.optJSONArray("results") ?: org.json.JSONArray()
-        val out = ArrayList<ChatMessage>()
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            out.add(ChatMessage(id = o.optString("id"), nickname = o.optString("nickname"), kind = o.optString("kind"), text = o.optString("snippet", o.optString("text")), created = o.optLong("created"), mine = o.optBoolean("mine")))
-        }
-        out
-    }
-
 
     /** 附件上传：POST upload -> PUT bytes -> POST confirm-upload（与现有后端接口一致）。 */
     suspend fun uploadMessage(
-        roomId: String, uri: Uri, kind: String? = null,
-        displayName: String? = null, mimeOverride: String? = null, duration: Double? = null
+        roomId: String,
+        uri: Uri,
+        kind: String? = null,
+        displayName: String? = null,
+        mimeOverride: String? = null,
+        duration: Double? = null,
     ): ChatMessage = withContext(Dispatchers.IO) {
         val cr = appContext.contentResolver
         val localFile = if (uri.scheme == "file") uri.path?.let { File(it) } else null
@@ -163,51 +125,61 @@ class QingliaoApi(context: Context) {
                     if (si >= 0 && !c.isNull(si)) size = c.getLong(si)
                 }
             }
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+            // 查询失败时使用默认名。
+        }
         if (localFile != null && size <= 0) size = localFile.length()
         val mime = (mimeOverride ?: cr.getType(uri) ?: "application/octet-stream").take(100)
         if (name.length > 180) name = name.substring(0, 180)
-        var bytes: ByteArray? = null
-        if (size <= 0) {
-            bytes = (if (localFile != null) localFile.inputStream().use { it.readBytes() }
-                     else cr.openInputStream(uri)?.use { it.readBytes() }) ?: throw Exception("无法读取文件")
-            size = bytes.size.toLong()
-        }
-        if (size <= 0) throw Exception("文件为空")
-        val clientId = java.util.UUID.randomUUID().toString()
-        val uploadReq = JSONObject()
-            .put("clientId", clientId).put("size", size).put("mime", mime).put("filename", name)
-        if (kind != null) uploadReq.put("kind", kind)
-        if (duration != null) uploadReq.put("duration", duration)
-        val up = api("POST", "/api/r/$roomId/upload", uploadReq)
-        val uploadId = up.optString("id")
-        val rawUrl = up.optString("url")
-        if (uploadId.isEmpty() || rawUrl.isEmpty()) throw Exception("上传授权失败")
-        val url = if (rawUrl.startsWith("http")) rawUrl else BASE + rawUrl
-        val data = bytes
-        val body = object : RequestBody() {
-            override fun contentType() = mime.toMediaType()
-            override fun contentLength(): Long = size
-            override fun writeTo(sink: BufferedSink) {
-                if (data != null) sink.write(data)
-                else if (localFile != null) localFile.inputStream().source().use { sink.writeAll(it) }
-                else {
-                    val input = cr.openInputStream(uri) ?: throw java.io.IOException("无法读取文件")
-                    input.source().use { sink.writeAll(it) }
+
+        var tempFile: File? = null
+        try {
+            val file: File = if (localFile != null) {
+                localFile
+            } else {
+                val dir = File(appContext.cacheDir, "legacy_upload")
+                if (!dir.exists()) dir.mkdirs()
+                val tmp = File(dir, UUID.randomUUID().toString())
+                val input = cr.openInputStream(uri) ?: throw Exception("无法读取文件")
+                input.use { src ->
+                    tmp.outputStream().use { dst -> src.copyTo(dst) }
+                }
+                tempFile = tmp
+                tmp
+            }
+            val actualSize = if (size > 0) size else file.length()
+            if (!file.isFile || actualSize <= 0L) throw Exception("文件为空")
+            val clientId = UUID.randomUUID().toString()
+            val ticket = legacy {
+                coreApi.createUpload(
+                    roomId,
+                    UploadRequest(
+                        clientId = clientId,
+                        size = actualSize,
+                        mime = mime,
+                        filename = name,
+                        kind = kind,
+                        duration = duration,
+                    ),
+                )
+            }
+            var confirmed = false
+            try {
+                legacy { coreApi.putUpload(ticket.url, file, mime, actualSize) }
+                val msg = legacy { coreApi.confirmUpload(roomId, ticket.id) }
+                confirmed = true
+                toLegacyMessage(msg)
+            } finally {
+                if (!confirmed) {
+                    try {
+                        coreApi.cancelUpload(roomId, ticket.id)
+                    } catch (_: Exception) {
+                        // 取消失败由服务端 sweeper 兜底。
+                    }
                 }
             }
-        }
-        var confirmed = false
-        try {
-            val put = Request.Builder().url(url).header("Origin", BASE).put(body).build()
-            client.newCall(put).execute().use { resp ->
-                if (!resp.isSuccessful) throw ApiException(resp.code, "上传失败（${resp.code}）")
-            }
-            val res = api("POST", "/api/r/$roomId/confirm-upload/$uploadId")
-            confirmed = true
-            toMessage(res.optJSONObject("message") ?: JSONObject())
         } finally {
-            if (!confirmed) { try { api("POST", "/api/r/$roomId/cancel-upload/$uploadId") } catch (_: Exception) {} }
+            tempFile?.delete()
         }
     }
 
@@ -215,18 +187,26 @@ class QingliaoApi(context: Context) {
     suspend fun loadMedia(roomId: String, messageId: String): ByteArray? = withContext(Dispatchers.IO) {
         val key = "$roomId/$messageId"
         synchronized(mediaCache) { mediaCache[key]?.let { return@withContext it } }
+        var tmp: File? = null
         try {
-            val j = api("GET", "/api/r/$roomId/download/$messageId")
-            val u = j.optString("url", "")
-            if (u.isEmpty()) return@withContext null
-            val target = if (u.startsWith("http")) u else BASE + u
-            client.newCall(Request.Builder().url(target).build()).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext null
-                val data = resp.body?.bytes() ?: return@withContext null
-                synchronized(mediaCache) { mediaCache[key] = data }
-                data
+            val url = legacy { coreApi.resolveDownloadUrl(roomId, messageId) }
+            val dir = File(appContext.cacheDir, "legacy_media")
+            if (!dir.exists()) dir.mkdirs()
+            val dest = File(dir, UUID.randomUUID().toString())
+            tmp = dest
+            legacy { coreApi.download(url, dest) }
+            val data = dest.readBytes()
+            synchronized(mediaCache) { mediaCache[key] = data }
+            data
+        } catch (_: Exception) {
+            null
+        } finally {
+            try {
+                tmp?.delete()
+            } catch (_: Exception) {
+                // 忽略。
             }
-        } catch (_: Exception) { null }
+        }
     }
 
     fun openSocket(roomId: String, listener: WebSocketListener): WebSocket {
@@ -235,6 +215,7 @@ class QingliaoApi(context: Context) {
         return client.newWebSocket(req, listener)
     }
 
+    /** 保留 1.3.3 解析行为（含 null→"null" 兼容怪癖），供基线测试与旧调用方使用。 */
     private fun toMessage(o: JSONObject): ChatMessage = ChatMessage(
         id = o.optString("id"),
         nickname = o.optString("nickname"),
@@ -247,6 +228,21 @@ class QingliaoApi(context: Context) {
         filename = o.optString("filename", ""),
         mime = o.optString("mime", ""),
         size = o.optLong("size", 0L),
-        duration = o.optDouble("duration", 0.0)
+        duration = o.optDouble("duration", 0.0),
+    )
+
+    private fun toLegacyMessage(m: ApiMessage): ChatMessage = ChatMessage(
+        id = m.id,
+        nickname = m.nickname,
+        authorId = m.authorId,
+        kind = m.kind,
+        text = m.text,
+        mine = m.mine,
+        created = m.created,
+        deleted = m.deleted,
+        filename = m.filename,
+        mime = m.mime,
+        size = m.size,
+        duration = m.duration,
     )
 }
