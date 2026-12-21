@@ -16,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -68,8 +69,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -218,8 +225,25 @@ fun AppShell(
         // 媒体查看覆盖层：不销毁聊天状态；返回键先关媒体。
         val media = state.mediaViewer
         if (media != null && state.storageReady && state.signedIn) {
+            val mediaFocus = remember { FocusRequester() }
+            val focusManager = LocalFocusManager.current
+            val keyboard = LocalSoftwareKeyboardController.current
+            LaunchedEffect(media) {
+                focusManager.clearFocus(force = true)
+                keyboard?.hide()
+                mediaFocus.requestFocus()
+            }
             Box(
-                Modifier.fillMaxSize().background(Color.Black),
+                Modifier.fillMaxSize().background(Color.Black)
+                    .focusRequester(mediaFocus).focusable()
+                    .pointerInput(Unit) {
+                        // 保留子控件手势，在 Final 阶段消费空白区事件，防止穿透聊天。
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(PointerEventPass.Final).changes.forEach { it.consume() }
+                            }
+                        }
+                    },
             ) {
                 MediaViewer(
                     ref = media,
