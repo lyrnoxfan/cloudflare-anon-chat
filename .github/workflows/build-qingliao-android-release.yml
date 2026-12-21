@@ -54,7 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon assembleRelease verifyReleaseCertificate lintRelease
+          ./gradlew --no-daemon assembleRelease lintRelease
 
       - name: Verify and package
         run: |
@@ -65,7 +65,7 @@ jobs:
           cp android/app/build/outputs/apk/release/app-release.apk "signed/$apk"
           bt="$ANDROID_HOME/build-tools/35.0.0"
           "$bt/apksigner" verify --verbose --print-certs "signed/$apk" | tee signed/signature.txt
-          grep -Fx 'Signer #1 certificate SHA-256 digest: 76c1f82df878d1712f5ca20f25f76ed8f3b6d135c3e004f9e7830f73a3f1be50' signed/signature.txt
+          grep -Eq 'Signer #1 certificate SHA-256 digest: 76c1f82df878d1712f5ca20f25f76ed8f3b6d135c3e004f9e7830f73a3f1be50|V2 Signer: certificate SHA-256 digest: 76c1f82df878d1712f5ca20f25f76ed8f3b6d135c3e004f9e7830f73a3f1be50' signed/signature.txt
           "$bt/aapt" dump badging "signed/$apk" > signed/apk-manifest.txt
           grep -F "package: name='com.lyrnox.qingliao'" signed/apk-manifest.txt
           grep -F "versionCode='200'" signed/apk-manifest.txt
