@@ -2,7 +2,7 @@
 
 > 本仓库是「轻聊 Android 客户端」开发仓库：APK 的主战场在 [`android/`](android/)，后端（`src/`、`public/`、`migrations/`）沿用 cloudflare-anon-chat 保持不变，本仓库不改后端。
 
-> 下载安装：[Releases · android-v1.2.2](https://github.com/lyrnoxfan/qingliao-android/releases/tag/android-v1.2.2)（全新 Compose 重写版，debug 签名测试包）。
+> 下载安装：[Releases · android-v1.2.3](https://github.com/lyrnoxfan/qingliao-android/releases/tag/android-v1.2.3)（全新 Compose 重写版，debug 签名测试包）。
 
 免注册的匿名聊天室：输入昵称即可进入公共大厅，也可以凭口令加入私人房间。仓库包含 Cloudflare Worker、移动端优先的网页和原生 Android 客户端。
 
@@ -14,8 +14,8 @@
 - 查找与输入状态：房间内可按文字或文件名搜索历史消息（结果可跳回原消息并高亮）；「正在输入」只通过 WebSocket 广播给同房间的其他会话，不写入数据库、不进入聊天记录。
 - 音视频：通过 Cloudflare Realtime SFU 的通话代码路径；实际使用需要配置 SFU，并按网络及设备条件验证。
 - 屏幕共享和大文件直传：同房间在线用户先确认邀请，再通过 WebRTC 传输。Android 屏幕共享为发送画面，网页可接收；屏幕共享不包含远程控制。连接建立后状态栏会显示实际选中的链路：同一局域网、NAT 穿透或服务器中继，便于确认是否走了 P2P。大文件独立于聊天附件，不进入聊天历史或 R2；断开后不支持断点续传。浏览器与 Android 的操作、支持条件和中继配置见 [实时协作说明](docs/LIVE-TOOLS.md)。
-- Android：原生 Kotlin + Jetpack Compose 客户端（1.2.2 全新重写），源码见 [`android/`](android/) 。与网页使用各自的匿名会话。
-- Android 1.2.2：三 Tab 首页（聊天 / 联系人 / 我的）、会话列表、好友通讯录、`QLF1.` 好友码、图片/文件消息、聊天内搜索与成员列表、深链加入房间。好友会话底层是普通私人房间，详见 [好友使用说明](docs/FRIENDS.md)。
+- Android：原生 Kotlin + Jetpack Compose 客户端（1.2.3 全新重写），源码见 [`android/`](android/) 。与网页使用各自的匿名会话。
+- Android 1.2.3：三 Tab 首页（聊天 / 联系人 / 我的）、会话列表、好友通讯录、`QLF1.` 好友码、图片/文件消息、聊天内搜索与成员列表、深链加入房间。好友会话底层是普通私人房间，详见 [好友使用说明](docs/FRIENDS.md)。
 
 直传可选 P2P；TURN 中继默认关闭，需要自行配置并显式启用。实际路径、传输能力和费用取决于网络、浏览器、设备和中继服务。传输信令仍需要聊天室在线，不能把局域网直传理解为离线功能。
 
@@ -86,7 +86,7 @@ Realtime SFU 需要在 Cloudflare 创建对应应用并配置 `SFU_APP_ID`、`SF
 
 ## Android 构建
 
-Android 1.2.2 是全新重写的原生客户端：**Kotlin + Jetpack Compose (Material 3)**，单 Activity，无 WebView、无 JNI。详见 [`android/README.md`](android/README.md)。
+Android 1.2.3 是全新重写的原生客户端：**Kotlin + Jetpack Compose (Material 3)**，单 Activity，无 WebView、无 JNI。详见 [`android/README.md`](android/README.md)。
 
 ```bash
 cd android
