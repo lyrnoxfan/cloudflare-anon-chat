@@ -155,6 +155,15 @@ private fun dateSeparatorText(ts: Long): String {
     else SimpleDateFormat("yyyy年M月d日", Locale.CHINA).format(Date(ts))
 }
 
+
+private fun formatSize(bytes: Long): String {
+    if (bytes <= 0) return ""
+    if (bytes < 1024) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024) return String.format(Locale.US, "%.1f KB", kb)
+    return String.format(Locale.US, "%.1f MB", kb / 1024.0)
+}
+
 private fun copyToClipboard(ctx: Context, label: String, text: String) {
     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     cm.setPrimaryClip(ClipData.newPlainText(label, text))
@@ -1094,6 +1103,11 @@ private fun ChatBubble(vm: MainViewModel, m: ChatMessage, showName: Boolean = tr
     val body = when {
         m.deleted -> "消息已删除"
         m.kind == "text" || m.kind == "system" -> m.text
+        m.kind == "file" -> {
+            val name = m.filename.ifBlank { "文件" }
+            val size = formatSize(m.size)
+            if (size.isEmpty()) "[文件] $name" else "[文件] $name\n$size"
+        }
         else -> m.preview()
     }
     val link = remember(body) {
