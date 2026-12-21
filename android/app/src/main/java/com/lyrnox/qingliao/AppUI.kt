@@ -888,11 +888,15 @@ fun ChatScreen(vm: MainViewModel) {
                                 append(vm.chatStatus.ifBlank { "连接中…" })
                                 if (vm.chatMembers > 0) append(" · ${vm.chatMembers} 人在线")
                             }
-                            Text(
-                                status, fontSize = 11.sp,
-                                color = if (disconnected) colors.error else colors.onSurfaceVariant,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(7.dp).clip(CircleShape).background(if (disconnected) colors.error else colors.primary))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    status, fontSize = 11.sp,
+                                    color = if (disconnected) colors.error else colors.onSurfaceVariant,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                     IconButton(onClick = { showSearch = true }) {
