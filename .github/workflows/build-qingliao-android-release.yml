@@ -61,15 +61,15 @@ jobs:
           set -euo pipefail
           mkdir -p signed
           sha=$(git rev-parse --short=7 HEAD)
-          apk="qingliao-android-2.0.5-release-${sha}.apk"
+          apk="qingliao-android-2.0.6-release-${sha}.apk"
           cp android/app/build/outputs/apk/release/app-release.apk "signed/$apk"
           bt="$ANDROID_HOME/build-tools/35.0.0"
           "$bt/apksigner" verify --verbose --print-certs "signed/$apk" | tee signed/signature.txt
           grep -Eq 'Signer #1 certificate SHA-256 digest: 76c1f82df878d1712f5ca20f25f76ed8f3b6d135c3e004f9e7830f73a3f1be50|V2 Signer: certificate SHA-256 digest: 76c1f82df878d1712f5ca20f25f76ed8f3b6d135c3e004f9e7830f73a3f1be50' signed/signature.txt
           "$bt/aapt" dump badging "signed/$apk" > signed/apk-manifest.txt
           grep -F "package: name='com.lyrnox.qingliao'" signed/apk-manifest.txt
-          grep -F "versionCode='205'" signed/apk-manifest.txt
-          grep -F "versionName='2.0.5'" signed/apk-manifest.txt
+          grep -F "versionCode='206'" signed/apk-manifest.txt
+          grep -F "versionName='2.0.6'" signed/apk-manifest.txt
           if grep -q "application-debuggable" signed/apk-manifest.txt; then
             echo "Release APK must not be debuggable" >&2
             exit 1
@@ -80,7 +80,7 @@ jobs:
       - name: Upload signed release APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: qingliao-android-2.0.5-release
+          name: qingliao-android-2.0.6-release
           path: signed/
           if-no-files-found: error
           retention-days: 7
