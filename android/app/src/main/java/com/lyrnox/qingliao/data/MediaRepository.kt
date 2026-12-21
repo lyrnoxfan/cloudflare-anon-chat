@@ -165,11 +165,12 @@ class MediaRepository(
             }
         }
 
-    suspend fun ensureCached(roomId: String, messageId: String, kind: String): Result<File> {
-        val result = loader.ensureCached(roomId, messageId, kind)
-        if (result.isSuccess) refreshCacheBytes()
-        return result
-    }
+    suspend fun ensureCached(roomId: String, messageId: String, kind: String): Result<File> =
+        withContext(Dispatchers.IO) {
+            val result = loader.ensureCached(roomId, messageId, kind)
+            if (result.isSuccess) refreshCacheBytes()
+            result
+        }
 
     suspend fun saveToDownloads(roomId: String, message: ChatMessage): Result<String> {
         val cached = ensureCached(roomId, message.id, message.kind)

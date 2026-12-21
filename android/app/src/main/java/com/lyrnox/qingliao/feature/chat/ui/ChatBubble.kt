@@ -314,12 +314,12 @@ private fun ChatBubbleMeta(
             ChatDeliveryState.PENDING -> {
                 Icon(
                     ChatIcons.Clock,
-                    contentDescription = "等待网络",
+                    contentDescription = "发送中",
                     tint = metaColor,
                     modifier = Modifier.size(12.dp),
                 )
                 Spacer(Modifier.width(2.dp))
-                Text("等待网络", fontSize = 10.sp, lineHeight = 13.sp, color = metaColor)
+                Text("发送中", fontSize = 10.sp, lineHeight = 13.sp, color = metaColor)
             }
             ChatDeliveryState.UPLOADING -> {
                 CircularProgressIndicator(

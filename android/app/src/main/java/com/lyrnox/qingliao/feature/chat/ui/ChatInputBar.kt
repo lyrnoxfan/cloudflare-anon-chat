@@ -238,7 +238,8 @@ private fun ChatComposerRow(
     val focused by interactionSource.collectIsFocusedAsState()
     val showCounter = draft.length >= maxLength - 400
     val atLimit = draft.length >= maxLength
-    val canSend = draft.isNotBlank() && draftError == null && !sending
+    // 文本发送已经由 Outbox 乐观入队，不能因为上一条仍在发送就锁住下一条。
+    val canSend = draft.isNotBlank() && draftError == null
 
     Row(
         modifier = Modifier
@@ -351,19 +352,11 @@ private fun ChatComposerRow(
                         disabledContentColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f),
                     ),
                 ) {
-                    if (sending) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                    } else {
-                        Icon(
-                            ChatIcons.Send,
-                            contentDescription = "发送",
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
+                    Icon(
+                        ChatIcons.Send,
+                        contentDescription = "发送",
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             }
         } else {

@@ -87,13 +87,13 @@ val CHAT_LIST_PANE_WIDTH: Dp = 348.dp
 fun chatConnectionStatus(state: ChatUiState, palette: ChatPalette): Pair<String, Color> {
     if (state.offline) return "网络不可用，等待恢复" to palette.errorDot
     return when (state.connection) {
-        ChatConnectionPhase.IDLE -> "未连接" to palette.neutralDot
-        ChatConnectionPhase.CONNECTING -> "正在连接…" to palette.neutralDot
+        ChatConnectionPhase.IDLE -> "在线消息将在进入房间后同步" to palette.neutralDot
+        ChatConnectionPhase.CONNECTING -> "消息同步中" to palette.neutralDot
         ChatConnectionPhase.CONNECTED -> {
-            val text = if (state.onlineCount > 0) "已连接 · ${state.onlineCount} 人在线" else "已连接"
+            val text = if (state.onlineCount > 0) "在线 · ${state.onlineCount} 人" else "在线"
             text to palette.connectedDot
         }
-        ChatConnectionPhase.RECONNECTING -> "已断开，正在重连…" to palette.errorDot
+        ChatConnectionPhase.RECONNECTING -> "连接恢复中" to palette.neutralDot
         ChatConnectionPhase.WAITING_FOR_NETWORK -> "网络不可用，等待恢复" to palette.errorDot
         ChatConnectionPhase.ACCESS_DENIED -> "需要房间口令" to palette.errorDot
         ChatConnectionPhase.AUTH_EXPIRED -> "会话已过期" to palette.errorDot

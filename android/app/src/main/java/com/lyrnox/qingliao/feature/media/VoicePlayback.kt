@@ -464,7 +464,7 @@ class VoicePlaybackController(
         )
         loadJob = scope.launch {
             val resolved = try {
-                resolveFile(roomId, messageId)
+                withContext(Dispatchers.IO) { resolveFile(roomId, messageId) }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {

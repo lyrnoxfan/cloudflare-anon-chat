@@ -4,8 +4,10 @@ import com.lyrnox.qingliao.core.network.ApiErrorKind
 import com.lyrnox.qingliao.core.network.ApiException
 import com.lyrnox.qingliao.core.network.QingliaoApi
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 
@@ -35,17 +37,17 @@ class CachedMediaFileLoader(
         roomId: String,
         messageId: String,
         kind: String,
-    ): Result<File> {
+    ): Result<File> = withContext(Dispatchers.IO) {
         val safeRoom = sanitizeSegment(roomId)
         val safeMessage = sanitizeSegment(messageId)
         if (safeRoom.isEmpty() || safeMessage.isEmpty()) {
-            return Result.failure(IOException("媒体加载失败"))
+            return@withContext Result.failure(IOException("媒体加载失败"))
         }
         val dir = File(mediaRoot, safeRoom)
         val target = File(dir, safeMessage)
         if (target.isFile && target.length() > 0L) {
             touch(target)
-            return Result.success(target)
+            return@withContext Result.success(target)
         }
         val key = "$safeRoom/$safeMessage"
         val lock = synchronized(locks) {
@@ -61,7 +63,7 @@ class CachedMediaFileLoader(
             }
         }
         try {
-            return lock.mutex.withLock {
+            return@withContext lock.mutex.withLock {
                 if (target.isFile && target.length() > 0L) {
                     touch(target)
                     return@withLock Result.success(target)
@@ -101,12 +103,14 @@ class CachedMediaFileLoader(
                     } catch (_: Exception) {
                     }
                     throw ce
-                } catch (_: Throwable) {
+                } catch (t: Throwable) {
                     try {
                         tmp.delete()
                     } catch (_: Exception) {
                     }
-                    Result.failure(IOException("媒体加载失败"))
+                    Result.failure(
+                        IOException(t.message?.takeIf { it.isNotBlank() } ?: "媒体加载失败", t),
+                    )
                 }
                 }
         } finally {

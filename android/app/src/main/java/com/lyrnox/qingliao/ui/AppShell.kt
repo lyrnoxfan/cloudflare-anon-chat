@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -107,6 +109,7 @@ import com.lyrnox.qingliao.feature.media.MediaViewer
 import com.lyrnox.qingliao.feature.media.VoiceMessageButton
 import com.lyrnox.qingliao.feature.media.VoicePlaybackController
 import com.lyrnox.qingliao.feature.media.VoiceRecorder
+import com.lyrnox.qingliao.feature.media.formatPlaybackTime
 import com.lyrnox.qingliao.feature.settings.SettingsPane
 import com.lyrnox.qingliao.ui.auth.RepositoryAuthRoute
 import com.lyrnox.qingliao.ui.home.RepositoryChatsPane
@@ -655,7 +658,7 @@ private fun RepositoryChatPane(
         VoicePlaybackController(
             scope = scope,
             resolveFile = { room, messageId ->
-                loadVoiceFile(container, context, room, messageId)
+                loadVoiceFile(container, room, messageId)
             },
             engineFactory = { ExoPlayerAudioEngine(context) },
         )
@@ -978,60 +981,12 @@ private fun ActiveCallOverlay(
     }
 }
 
-/** 语音文件加载：优先走统一媒体缓存，失败时用独立缓存目录直接下载并重试，避免单点失败。 */
+/** 语音文件加载统一走媒体缓存；缓存层自身在 IO 线程执行下载与写盘。 */
 private suspend fun loadVoiceFile(
     container: AppContainer,
-    context: Context,
     roomId: String,
     messageId: String,
-): Result<File> {
-    val cached = container.mediaRepository.ensureCached(roomId, messageId, "audio")
-    if (cached.isSuccess) {
-        runCatching {
-            File(context.cacheDir, "voice-load.log").appendText("${System.currentTimeMillis()} OK(cache) $roomId/$messageId\n")
-        }
-        return cached
-    }
-    var last: Throwable? = cached.exceptionOrNull()
-    runCatching {
-        File(context.cacheDir, "voice-load.log").appendText(
-            "${System.currentTimeMillis()} FAIL(cache) $roomId/$messageId ${last?.javaClass?.simpleName}: ${last?.message}\n"
-        )
-    }
-    val safeRoom = roomId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(80)
-    val safeId = messageId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(80)
-    if (safeRoom.isEmpty() || safeId.isEmpty()) {
-        return Result.failure(IllegalStateException(last?.message ?: "语音地址无效"))
-    }
-    val dir = File(File(context.cacheDir, "voice-cache"), safeRoom)
-    val dest = File(dir, safeId)
-    if (dest.isFile && dest.length() > 0L) return Result.success(dest)
-    repeat(3) { attempt ->
-        try {
-            if (attempt > 0) delay(350L * attempt)
-            if (!dir.exists()) dir.mkdirs()
-            val url = container.api.resolveDownloadUrl(roomId, messageId)
-            container.api.download(url, dest)
-            if (dest.isFile && dest.length() > 0L) {
-                runCatching {
-                    File(context.cacheDir, "voice-load.log").appendText("${System.currentTimeMillis()} OK(fallback#$attempt) $roomId/$messageId ${dest.length()}\n")
-                }
-                return Result.success(dest)
-            }
-            last = IllegalStateException("下载内容为空")
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            last = t
-            runCatching {
-                File(context.cacheDir, "voice-load.log").appendText(
-                    "${System.currentTimeMillis()} FAIL(fallback#$attempt) $roomId/$messageId ${t.javaClass.simpleName}: ${t.message}\n"
-                )
-            }
-        }
-    }
-    return Result.failure(IllegalStateException(last?.message?.takeIf { it.isNotBlank() } ?: "媒体加载失败"))
-}
+): Result<File> = container.mediaRepository.ensureCached(roomId, messageId, "audio")
 
 @Composable
 private fun ChatMediaContent(
@@ -1072,12 +1027,7 @@ private fun ChatMediaContent(
             tint = tint,
         )
         "image" -> ChatImageThumbnail(container, message, room, onOpenMedia)
-        "video" -> ChatMediaSlotCard(
-            title = "视频",
-            subtitle = if (message.duration > 0) "${message.duration.toInt()} 秒 · 点击播放" else "点击播放",
-            tint = tint,
-            onClick = { onOpenMedia(message) },
-        )
+        "video" -> ChatVideoThumbnail(container, message, room, onOpenMedia)
         "file" -> ChatMediaSlotCard(
             title = message.filename.ifBlank { "文件" },
             subtitle = listOf(formatFileSize(message.size), "点击查看").filter { it.isNotBlank() }.joinToString(" · "),
@@ -1132,5 +1082,92 @@ private fun ChatImageThumbnail(
             failed -> Text("[图片] 加载失败，点击查看", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
             else -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
         }
+    }
+}
+
+@Composable
+private fun ChatVideoThumbnail(
+    container: AppContainer,
+    message: ChatUiMessage,
+    roomId: String,
+    onOpenMedia: (ChatUiMessage) -> Unit,
+) {
+    var bitmap by remember(message.id) { mutableStateOf<Bitmap?>(null) }
+    var failed by remember(message.id) { mutableStateOf(false) }
+    var durationMs by remember(message.id) {
+        mutableLongStateOf((message.duration * 1000.0).toLong().coerceAtLeast(0L))
+    }
+    LaunchedEffect(message.id, roomId) {
+        val result = withContext(Dispatchers.IO) {
+            val file = container.mediaRepository.ensureCached(roomId, message.id, "video").getOrNull()
+                ?: return@withContext null
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(file.absolutePath)
+                val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull() ?: 0L
+                val original = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST)
+                val scaled = original?.let { frame ->
+                    val maxSide = maxOf(frame.width, frame.height)
+                    if (maxSide <= 720) frame else {
+                        val scale = 720f / maxSide.toFloat()
+                        Bitmap.createScaledBitmap(
+                            frame,
+                            (frame.width * scale).toInt().coerceAtLeast(1),
+                            (frame.height * scale).toInt().coerceAtLeast(1),
+                            true,
+                        ).also { if (it !== frame) frame.recycle() }
+                    }
+                }
+                scaled to duration
+            } catch (_: Throwable) {
+                null
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+        if (result != null) {
+            bitmap = result.first
+            if (result.second > 0L) durationMs = result.second
+            failed = result.first == null
+        } else {
+            failed = true
+        }
+    }
+    Box(
+        Modifier.width(220.dp).height(170.dp).clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF182321))
+            .clickable { onOpenMedia(message) },
+        contentAlignment = Alignment.Center,
+    ) {
+        val bmp = bitmap
+        when {
+            bmp != null -> Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = "视频预览，点击播放",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            failed -> Text("视频 · 点击播放", color = Color.White.copy(alpha = 0.86f), fontSize = 13.sp)
+            else -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = Color.White)
+        }
+        Box(
+            Modifier.size(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.48f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("▶", color = Color.White, fontSize = 18.sp)
+        }
+        Text(
+            text = if (durationMs > 0L) formatPlaybackTime(durationMs) else "视频",
+            color = Color.White,
+            fontSize = 11.sp,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(8.dp)
+                .clip(RoundedCornerShape(7.dp))
+                .background(Color.Black.copy(alpha = 0.55f))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+        )
     }
 }
