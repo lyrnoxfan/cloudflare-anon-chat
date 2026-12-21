@@ -30,14 +30,8 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
 
-      - name: Build release APK and lint
-        working-directory: android
-        run: |
-          set -euo pipefail
-          chmod +x gradlew
-          ./gradlew --no-daemon assembleRelease lintRelease
-
-      - name: Sign with release certificate and package
+      - name: Prepare release keystore
+        id: signing
         env:
           KEYSTORE_B64: ${{ secrets.QINGLIAO_RELEASE_KEYSTORE_B64 }}
           STORE_PASS: ${{ secrets.QINGLIAO_RELEASE_STORE_PASSWORD }}
@@ -46,20 +40,30 @@ jobs:
           test -n "$KEYSTORE_B64"
           test -n "$STORE_PASS"
           umask 077
-          ks=$(mktemp)
-          trap 'rm -f "$ks"' EXIT
-          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$ks"
-          unset KEYSTORE_B64
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/qingliao-release.p12"
+          {
+            echo "QINGLIAO_RELEASE_STORE_FILE=$RUNNER_TEMP/qingliao-release.p12"
+            echo "QINGLIAO_RELEASE_STORE_PASSWORD=$STORE_PASS"
+            echo "QINGLIAO_RELEASE_KEY_ALIAS=qingliao-release"
+            echo "QINGLIAO_RELEASE_KEY_PASSWORD=$STORE_PASS"
+            echo "QINGLIAO_RELEASE_CERT_SHA256=76c1f82df878d1712f5ca20f25f76ed8f3b6d135c3e004f9e7830f73a3f1be50"
+          } >> "$GITHUB_ENV"
+
+      - name: Build signed release APK and lint
+        working-directory: android
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease verifyReleaseCertificate lintRelease
+
+      - name: Verify and package
+        run: |
+          set -euo pipefail
           mkdir -p signed
           sha=$(git rev-parse --short=7 HEAD)
           apk="qingliao-android-2.0.0-release-${sha}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "signed/$apk"
           bt="$ANDROID_HOME/build-tools/35.0.0"
-          "$bt/zipalign" -f -p 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "signed/unsigned-aligned.apk"
-          "$bt/apksigner" sign --ks "$ks" --ks-type PKCS12 --ks-key-alias qingliao-release \
-            --ks-pass env:STORE_PASS --key-pass env:STORE_PASS \
-            --out "signed/$apk" "signed/unsigned-aligned.apk"
-          rm -f signed/unsigned-aligned.apk
-          unset STORE_PASS
           "$bt/apksigner" verify --verbose --print-certs "signed/$apk" | tee signed/signature.txt
           grep -Fx 'Signer #1 certificate SHA-256 digest: 76c1f82df878d1712f5ca20f25f76ed8f3b6d135c3e004f9e7830f73a3f1be50' signed/signature.txt
           "$bt/aapt" dump badging "signed/$apk" > signed/apk-manifest.txt
