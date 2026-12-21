@@ -224,6 +224,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun markRead(c: Conversation) { store.markRead(c.roomId); refresh() }
     fun markUnread(c: Conversation) { store.markUnread(c.roomId); refresh() }
     fun markAllRead() { store.markAllRead(); refresh() }
+    fun clearMediaCache() {
+        api.clearMediaCache()
+        toast("已清除图片缓存")
+    }
+
     fun clearLocalRooms() {
         for (c in store.chats(false)) if (c.kind == "room") store.removeConversation(c.roomId)
         for (c in store.chats(true)) if (c.kind == "room") store.removeConversation(c.roomId)

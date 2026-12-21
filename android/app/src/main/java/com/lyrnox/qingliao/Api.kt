@@ -62,6 +62,10 @@ class QingliaoApi(context: Context) {
         })
         .build()
 
+    fun clearMediaCache() {
+        synchronized(mediaCache) { mediaCache.clear() }
+    }
+
     /** 清除本地会话 cookie（切换身份）。 */
     fun clearAuth() {
         cookies.clear()

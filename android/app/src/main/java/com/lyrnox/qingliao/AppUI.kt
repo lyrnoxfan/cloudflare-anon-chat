@@ -778,6 +778,7 @@ fun MeTab(vm: MainViewModel, onDialog: (String) -> Unit) {
                 MeRow("🗂️", "归档会话") { onDialog("archived") }
                 MeRow("✅", "全部标为已读") { vm.markAllRead() }
                 MeRow("🧹", "清理本地房间") { onDialog("clearRooms") }
+                MeRow("🖼️", "清理图片缓存") { vm.clearMediaCache() }
                 MeRow("🎨", "外观 · " + themeLabel(vm.themeMode)) { onDialog("theme") }
                 MeRow("🔄", "切换身份") { onDialog("signOut") }
                 MeRow("ℹ️", "关于轻聊 " + BuildConfig.VERSION_NAME, showDivider = false) { onDialog("about") }
