@@ -1044,7 +1044,10 @@ fun ChatScreen(vm: MainViewModel) {
         }
     }
     if (showMembers) MembersDialog(vm) { showMembers = false }
-    if (showSearch) ChatSearchDialog(vm) { showSearch = false }
+    if (showSearch) ChatSearchDialog(vm, onJump = { id ->
+        val idx = vm.messages.indexOfFirst { it.id == id }
+        if (idx >= 0) scope.launch { state.animateScrollToItem(idx) } else vm.toast("该消息不在当前已加载记录中")
+    }) { showSearch = false }
 }
 
 @Composable
@@ -1220,7 +1223,7 @@ private fun MembersDialog(vm: MainViewModel, onClose: () -> Unit) {
 }
 
 @Composable
-private fun ChatSearchDialog(vm: MainViewModel, onClose: () -> Unit) {
+private fun ChatSearchDialog(vm: MainViewModel, onJump: ((String) -> Unit)? = null, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val colors = MaterialTheme.colorScheme
     var q by remember { mutableStateOf("") }
@@ -1292,7 +1295,10 @@ private fun ChatSearchDialog(vm: MainViewModel, onClose: () -> Unit) {
                                 Column(
                                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                                         .clickable {
-                                            if (!m.deleted && body.isNotBlank()) {
+                                            if (onJump != null && vm.messages.any { it.id == m.id }) {
+                                                onJump(m.id)
+                                                onClose()
+                                            } else if (!m.deleted && body.isNotBlank()) {
                                                 copyToClipboard(ctx, "轻聊消息", body)
                                                 vm.toast("已复制消息")
                                             }
