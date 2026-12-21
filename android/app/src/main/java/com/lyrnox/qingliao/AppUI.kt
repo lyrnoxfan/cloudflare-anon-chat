@@ -240,7 +240,7 @@ fun QingliaoApp(vm: MainViewModel = viewModel()) {
 
 @Composable
 fun WelcomeScreen(vm: MainViewModel) {
-    var name by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf(vm.store.nickname()) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
