@@ -13,8 +13,10 @@ import com.lyrnox.qingliao.core.storage.AppPreferences
 import com.lyrnox.qingliao.core.storage.LegacyMigrationResult
 import com.lyrnox.qingliao.core.storage.LegacyPrefsMigrator
 import com.lyrnox.qingliao.core.storage.StorageGate
+import com.lyrnox.qingliao.core.ui.UserAvatar
 import com.lyrnox.qingliao.data.AuthRepository
 import com.lyrnox.qingliao.data.ChatRepository
+import com.lyrnox.qingliao.data.LocalAccountRepository
 import com.lyrnox.qingliao.data.MediaRepository
 import com.lyrnox.qingliao.data.SettingsRepository
 import com.lyrnox.qingliao.feature.media.MediaViewerDependencies
@@ -49,7 +51,14 @@ class AppContainer(context: Context) {
     val storageReady: Deferred<LegacyMigrationResult> = storageGate.start()
 
     val mediaRepository: MediaRepository = MediaRepository(appContext, api)
-    val authRepository: AuthRepository = AuthRepository(api, preferences, appScope, storageGate)
+    val accountRepository: LocalAccountRepository = LocalAccountRepository(preferences)
+    val authRepository: AuthRepository = AuthRepository(
+        api = api,
+        prefs = preferences,
+        scope = appScope,
+        storageGate = storageGate,
+        onSessionSaved = { accountRepository.updateSessionCookie(api.exportSessionCookie()) },
+    )
     val settingsRepository: SettingsRepository = SettingsRepository(preferences)
     val chatRepository: ChatRepository = ChatRepository(
         api = api,
@@ -63,6 +72,7 @@ class AppContainer(context: Context) {
     )
 
     init {
+        UserAvatar.update(preferences.avatarPath())
         MediaViewerDependencies.fileLoaderProvider = { mediaRepository.fileLoader }
     }
 

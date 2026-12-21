@@ -1,8 +1,20 @@
 package com.lyrnox.qingliao.ui
 
+import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.os.SystemClock
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -19,7 +31,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -27,20 +41,32 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -62,13 +88,24 @@ import com.lyrnox.qingliao.core.ui.EmptyState
 import com.lyrnox.qingliao.core.ui.ErrorState
 import com.lyrnox.qingliao.core.ui.LoadingState
 import com.lyrnox.qingliao.core.ui.QingliaoIcons
+import com.lyrnox.qingliao.data.model.AuthState
 import com.lyrnox.qingliao.data.model.MediaRef
+import com.lyrnox.qingliao.feature.call.CallOverlay
+import com.lyrnox.qingliao.feature.call.CallSession
+import com.lyrnox.qingliao.feature.call.CallUiState
+import com.lyrnox.qingliao.feature.call.RemoteCallVideo
 import com.lyrnox.qingliao.feature.chat.ChatViewModel
 import com.lyrnox.qingliao.feature.chat.RepositoryChatRuntime
 import com.lyrnox.qingliao.feature.chat.ui.ChatRoute
+import com.lyrnox.qingliao.feature.chat.ui.ChatUiMessage
+import com.lyrnox.qingliao.feature.chat.ui.formatFileSize
 import com.lyrnox.qingliao.feature.contacts.ContactsPane
 import com.lyrnox.qingliao.feature.home.JoinRoomDialogContent
+import com.lyrnox.qingliao.feature.media.ImageLoader
 import com.lyrnox.qingliao.feature.media.MediaViewer
+import com.lyrnox.qingliao.feature.media.VoiceMessageButton
+import com.lyrnox.qingliao.feature.media.VoicePlaybackController
+import com.lyrnox.qingliao.feature.media.VoiceRecorder
 import com.lyrnox.qingliao.feature.settings.SettingsPane
 import com.lyrnox.qingliao.ui.auth.RepositoryAuthRoute
 import com.lyrnox.qingliao.ui.home.RepositoryChatsPane
@@ -76,6 +113,15 @@ import com.lyrnox.qingliao.ui.navigation.AppShellState
 import com.lyrnox.qingliao.ui.navigation.AppShellViewModel
 import com.lyrnox.qingliao.ui.navigation.BootState
 import com.lyrnox.qingliao.ui.navigation.HomeTab
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.core.content.ContextCompat
+import org.json.JSONObject
+import org.webrtc.EglBase
+import org.webrtc.VideoTrack
 
 /**
  * 2.0 统一 App 壳（T6）：
@@ -142,15 +188,17 @@ fun AppShell(
                             modifier = Modifier.fillMaxSize(),
                             color = MaterialTheme.colorScheme.background,
                         ) {
-                            RepositoryChatPane(
-                                container = container,
-                                chatScope = viewModel.chatScope,
-                                roomId = activeRoom,
-                                chatEpoch = state.chatEpoch,
-                                showBack = true,
-                                onBack = viewModel::closeConversation,
-                                onOpenMedia = viewModel::openMedia,
-                            )
+                            key(activeRoom, state.chatEpoch) {
+                                RepositoryChatPane(
+                                    container = container,
+                                    chatScope = viewModel.chatScope,
+                                    roomId = activeRoom,
+                                    chatEpoch = state.chatEpoch,
+                                    showBack = true,
+                                    onBack = viewModel::closeConversation,
+                                    onOpenMedia = viewModel::openMedia,
+                                )
+                            }
                         }
                     }
                     else -> NarrowHome(
@@ -394,15 +442,17 @@ private fun WideHome(
             val roomId = state.activeRoomId
             if (roomId != null) {
                 BackHandler { viewModel.closeConversation() }
-                RepositoryChatPane(
-                    container = container,
-                    chatScope = viewModel.chatScope,
-                    roomId = roomId,
-                    chatEpoch = state.chatEpoch,
-                    showBack = false,
-                    onBack = viewModel::closeConversation,
-                    onOpenMedia = viewModel::openMedia,
-                )
+                key(roomId, state.chatEpoch) {
+                    RepositoryChatPane(
+                        container = container,
+                        chatScope = viewModel.chatScope,
+                        roomId = roomId,
+                        chatEpoch = state.chatEpoch,
+                        showBack = false,
+                        onBack = viewModel::closeConversation,
+                        onOpenMedia = viewModel::openMedia,
+                    )
+                }
             } else {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     EmptyState(
@@ -454,7 +504,7 @@ private fun AppTopBar(tab: HomeTab, nickname: String) {
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Avatar(name = nickname.ifBlank { "轻聊" }, size = 40.dp)
+            Avatar(name = nickname.ifBlank { "轻聊" }, size = 40.dp, useUserAvatar = true)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -578,6 +628,8 @@ private fun RepositoryChatPane(
     onBack: () -> Unit,
     onOpenMedia: (MediaRef) -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     // 每次进入聊天使用独立 epoch：新 Controller/ViewModel，避免复用已 release 的房间状态。
     val factory = remember(container, roomId, chatEpoch) {
         RepositoryChatRuntime.factory(container.chatRepository, roomId, chatScope)
@@ -586,9 +638,7 @@ private fun RepositoryChatPane(
         key = "repo_chat:$roomId:$chatEpoch",
         factory = factory,
     )
-    // 离开聊天页（返回/切换会话/销毁）时释放 Socket、落盘草稿并关闭房间；
-    // 旋转/配置变更不释放，保持 Socket 与草稿状态（ARCHITECTURE §3.5.5）。
-    val activity = LocalContext.current as? Activity
+    val activity = context as? Activity
     DisposableEffect(chatViewModel, activity) {
         onDispose {
             if (activity?.isChangingConfigurations != true) {
@@ -596,6 +646,170 @@ private fun RepositoryChatPane(
             }
         }
     }
+
+    // 语音气泡内播放：全局单播放，不跳转全屏。
+    val voiceController = remember(container, roomId) {
+        VoicePlaybackController(
+            scope = scope,
+            resolveFile = { room, messageId ->
+                container.mediaRepository.ensureCached(room, messageId, "audio").getOrNull()
+            },
+        )
+    }
+    DisposableEffect(voiceController) {
+        onDispose { voiceController.release() }
+    }
+
+    // 录音：最长 60 秒，停止后自动上传为语音消息。
+    val recorder = remember { VoiceRecorder(context) }
+    var recording by remember { mutableStateOf(false) }
+    var recordSeconds by remember { mutableIntStateOf(0) }
+    var recordStartedAt by remember { mutableLongStateOf(0L) }
+    val finishRecording: (Boolean) -> Unit = { cancelled ->
+        if (recording) {
+            val result = if (cancelled) {
+                recorder.cancel()
+                null
+            } else {
+                recorder.stop()
+            }
+            recording = false
+            recordSeconds = 0
+            if (cancelled) {
+                // 取消不发送。
+            } else if (result == null) {
+                Toast.makeText(context, "录音时间太短", Toast.LENGTH_SHORT).show()
+            } else {
+                val (file, seconds) = result
+                scope.launch {
+                    val prepared = container.mediaRepository.prepareRecording(file, seconds).getOrNull()
+                    if (prepared == null) {
+                        Toast.makeText(context, "语音处理失败", Toast.LENGTH_SHORT).show()
+                    } else {
+                        val sent = container.chatRepository.sendAttachment(roomId, prepared)
+                        if (sent.isFailure) {
+                            Toast.makeText(context, sent.exceptionOrNull()?.message ?: "语音发送失败", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        }
+    }
+    val startRecording: () -> Unit = {
+        val started = recorder.start()
+        started.fold(
+            onSuccess = {
+                recording = true
+                recordSeconds = 0
+                recordStartedAt = SystemClock.elapsedRealtime()
+            },
+            onFailure = { Toast.makeText(context, it.message ?: "无法开始录音", Toast.LENGTH_SHORT).show() },
+        )
+    }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startRecording() else Toast.makeText(context, "需要麦克风权限才能录音", Toast.LENGTH_SHORT).show()
+    }
+    val attachPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val prepared = container.mediaRepository.prepareFromUri(uri).getOrNull()
+                if (prepared == null) {
+                    Toast.makeText(context, "无法读取文件", Toast.LENGTH_SHORT).show()
+                } else {
+                    val sent = container.chatRepository.sendAttachment(roomId, prepared)
+                    if (sent.isFailure) {
+                        Toast.makeText(context, sent.exceptionOrNull()?.message ?: "发送失败", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(recording) {
+        if (!recording) return@LaunchedEffect
+        while (recording) {
+            delay(200)
+            recordSeconds = ((SystemClock.elapsedRealtime() - recordStartedAt) / 1000L).toInt().coerceAtLeast(0)
+            if (recordSeconds >= 60) {
+                finishRecording(false)
+                break
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { recorder.cancel() }
+    }
+
+    var callSession by remember { mutableStateOf<CallSession?>(null) }
+    var localCallTrack by remember { mutableStateOf<VideoTrack?>(null) }
+    var localCallEgl by remember { mutableStateOf<EglBase.Context?>(null) }
+    var remoteCallVideo by remember { mutableStateOf<RemoteCallVideo?>(null) }
+    var pendingCall by remember { mutableStateOf<JSONObject?>(null) }
+    var pendingCallKind by remember { mutableStateOf("audio") }
+    var pendingCallId by remember { mutableStateOf<String?>(null) }
+    val authState by container.authRepository.authState.collectAsStateWithLifecycle()
+    val selfId = (authState as? AuthState.SignedIn)?.profile?.id.orEmpty()
+
+    val beginCall: (String, String?) -> Unit = { callKind, existingCallId ->
+        val session = CallSession(context, container.api, roomId, selfId, callKind, callIdOrNull = existingCallId)
+        session.listener = object : CallSession.Listener {
+            override fun onLocalVideo(track: VideoTrack?, eglContext: EglBase.Context?) {
+                localCallTrack = track
+                localCallEgl = eglContext
+            }
+            override fun onRemoteVideo(video: RemoteCallVideo?) {
+                remoteCallVideo = video
+            }
+        }
+        callSession = session
+        pendingCall = null
+        pendingCallId = null
+        session.start()
+    }
+    val callPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        if (grants.values.all { it }) beginCall(pendingCallKind, pendingCallId)
+        else Toast.makeText(context, "需要麦克风/摄像头权限才能通话", Toast.LENGTH_SHORT).show()
+    }
+    val requestCall: (String, String?) -> Unit = { callKind, existingCallId ->
+        scope.launch {
+            var kindToUse = callKind
+            var idToUse = existingCallId
+            if (idToUse == null) {
+                val existing = runCatching {
+                    container.api.callApi(roomId, "call-state", null, null).optJSONObject("call")
+                }.getOrNull()
+                if (existing != null && existing.optString("id").isNotEmpty()) {
+                    kindToUse = existing.optString("kind", callKind).ifBlank { callKind }
+                    idToUse = existing.optString("id")
+                }
+            }
+            pendingCallKind = kindToUse
+            pendingCallId = idToUse
+            val needed = if (kindToUse == "video") {
+                arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+            } else arrayOf(Manifest.permission.RECORD_AUDIO)
+            val missing = needed.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+            if (missing.isEmpty()) beginCall(kindToUse, idToUse) else callPermissions.launch(missing.toTypedArray())
+        }
+    }
+    val currentCall by rememberUpdatedState(callSession)
+    DisposableEffect(Unit) { onDispose { currentCall?.stop() } }
+
+    LaunchedEffect(roomId, chatEpoch) {
+        while (isActive) {
+            if (callSession == null) {
+                try {
+                    val call = container.api.callApi(roomId, "call-state", null, null).optJSONObject("call")
+                    if (call != null && call.optBoolean("invited") && !call.optBoolean("joined")) pendingCall = call
+                    else pendingCall = null
+                } catch (_: Throwable) {
+                    // 房间可能未启用通话或暂时离线，忽略轮询错误。
+                }
+            }
+            delay(3000)
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
     ChatRoute(
         viewModel = chatViewModel,
         showBack = showBack,
@@ -611,5 +825,221 @@ private fun RepositoryChatPane(
                 )
             }
         },
+        mediaContent = { message ->
+            ChatMediaContent(
+                container = container,
+                message = message,
+                fallbackRoomId = roomId,
+                voiceController = voiceController,
+                onOpenMedia = { m ->
+                    if (m.id.isNotBlank()) {
+                        onOpenMedia(MediaRef(m.roomId.ifBlank { roomId }, m.id, m.kind.ifBlank { "image" }))
+                    }
+                },
+            )
+        },
+        onAttachClick = { attachPicker.launch("*/*") },
+        onMicClick = {
+            if (recording) {
+                finishRecording(false)
+            } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                startRecording()
+            } else {
+                micPermission.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        },
+        onStopRecording = { finishRecording(false) },
+        onCancelRecording = { finishRecording(true) },
+        onShareRoom = {
+            val link = if (roomId == "lobby") "https://chat.lyrnox.com/" else "https://chat.lyrnox.com/?room=$roomId"
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("轻聊房间", link))
+            Toast.makeText(context, "房间链接已复制", Toast.LENGTH_SHORT).show()
+        },
+        onVoiceCall = { requestCall("audio", null) },
+        onVideoCall = { requestCall("video", null) },
+        recording = recording,
+        recordSeconds = recordSeconds,
     )
+    }
+
+    val invite = pendingCall
+    if (invite != null && callSession == null) {
+        val inviteKind = invite.optString("kind", "audio")
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(if (inviteKind == "video") "视频通话邀请" else "语音通话邀请") },
+            text = { Text("房间里有新的通话邀请，是否接听？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val id = invite.optString("id")
+                    pendingCall = null
+                    requestCall(inviteKind, id)
+                }) { Text("接听") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    val id = invite.optString("id")
+                    pendingCall = null
+                    scope.launch {
+                        runCatching {
+                            container.api.callApi(roomId, "call-decline", JSONObject().put("callId", id), null)
+                        }
+                    }
+                }) { Text("拒绝") }
+            },
+        )
+    }
+    val activeCall = callSession
+    if (activeCall != null) {
+        ActiveCallOverlay(
+            session = activeCall,
+            peerName = "通话中的房间",
+            localTrack = localCallTrack,
+            localEgl = localCallEgl,
+            remoteVideo = remoteCallVideo,
+            onEnd = {
+                activeCall.stop()
+                callSession = null
+                localCallTrack = null
+                localCallEgl = null
+                remoteCallVideo = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun ActiveCallOverlay(
+    session: CallSession,
+    peerName: String,
+    localTrack: VideoTrack?,
+    localEgl: EglBase.Context?,
+    remoteVideo: RemoteCallVideo?,
+    onEnd: () -> Unit,
+) {
+    val state by session.state.collectAsStateWithLifecycle()
+    LaunchedEffect(state.phase) {
+        if (state.phase == com.lyrnox.qingliao.feature.call.CallPhase.ENDED) {
+            delay(900)
+            onEnd()
+        }
+    }
+    Dialog(
+        onDismissRequest = {},
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnClickOutside = false,
+        ),
+    ) {
+        CallOverlay(
+            state = state,
+            peerName = peerName,
+            localTrack = localTrack,
+            localEgl = localEgl,
+            remoteVideo = remoteVideo,
+            onToggleMic = { session.toggleMic() },
+            onToggleCamera = { session.toggleCamera() },
+            onEnd = onEnd,
+        )
+    }
+}
+
+@Composable
+private fun ChatMediaContent(
+    container: AppContainer,
+    message: ChatUiMessage,
+    fallbackRoomId: String,
+    voiceController: VoicePlaybackController,
+    onOpenMedia: (ChatUiMessage) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val tint = if (message.mine) colors.onPrimary else colors.onSurface
+    val room = message.roomId.ifBlank { fallbackRoomId }
+    if (message.isOutbox || message.id.isBlank()) {
+        ChatMediaSlotCard(
+            title = when (message.kind) {
+                "audio" -> "语音消息"
+                "image" -> "图片"
+                "video" -> "视频"
+                "file" -> message.filename.ifBlank { "文件" }
+                else -> "媒体"
+            },
+            subtitle = message.localError ?: "正在发送…",
+            tint = tint,
+            onClick = {},
+        )
+        return
+    }
+    when (message.kind) {
+        "audio" -> VoiceMessageButton(
+            controller = voiceController,
+            roomId = room,
+            messageId = message.id,
+            durationSeconds = message.duration,
+            tint = tint,
+        )
+        "image" -> ChatImageThumbnail(container, message, room, onOpenMedia)
+        "video" -> ChatMediaSlotCard(
+            title = "视频",
+            subtitle = if (message.duration > 0) "${message.duration.toInt()} 秒 · 点击播放" else "点击播放",
+            tint = tint,
+            onClick = { onOpenMedia(message) },
+        )
+        "file" -> ChatMediaSlotCard(
+            title = message.filename.ifBlank { "文件" },
+            subtitle = listOf(formatFileSize(message.size), "点击查看").filter { it.isNotBlank() }.joinToString(" · "),
+            tint = tint,
+            onClick = { onOpenMedia(message) },
+        )
+        else -> ChatMediaSlotCard("媒体", "点击查看", tint) { onOpenMedia(message) }
+    }
+}
+
+@Composable
+private fun ChatMediaSlotCard(title: String, subtitle: String, tint: Color, onClick: () -> Unit) {
+    Column(
+        Modifier.widthIn(max = 220.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+    ) {
+        Text(title, color = tint, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (subtitle.isNotBlank()) Text(subtitle, color = tint.copy(alpha = 0.72f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun ChatImageThumbnail(
+    container: AppContainer,
+    message: ChatUiMessage,
+    roomId: String,
+    onOpenMedia: (ChatUiMessage) -> Unit,
+) {
+    var bitmap by remember(message.id) { mutableStateOf<Bitmap?>(null) }
+    var failed by remember(message.id) { mutableStateOf(false) }
+    LaunchedEffect(message.id, roomId) {
+        val result = withContext(Dispatchers.IO) {
+            val file = container.mediaRepository.ensureCached(roomId, message.id, "image").getOrNull()
+            if (file != null) ImageLoader.decodeSampled(file, 720) else null
+        }
+        if (result != null) bitmap = result else failed = true
+    }
+    Box(
+        Modifier.width(220.dp).height(170.dp).clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable { onOpenMedia(message) },
+        contentAlignment = Alignment.Center,
+    ) {
+        val bmp = bitmap
+        when {
+            bmp != null -> Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = "图片消息，点击查看大图",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            failed -> Text("[图片] 加载失败，点击查看", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            else -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+        }
+    }
 }

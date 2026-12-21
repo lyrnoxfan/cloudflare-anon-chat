@@ -213,6 +213,17 @@ object ChatIcons {
         }
     }
 
+    val Phone: ImageVector by lazy {
+        strokeIcon("ChatPhone") {
+            moveTo(5f, 4f); lineTo(8.5f, 4f); lineTo(10f, 8.5f); lineTo(7.5f, 10f)
+            curveTo(9f, 14f, 14f, 15.5f, 15.5f, 13f)
+            lineTo(20f, 14.5f); lineTo(20f, 18f)
+            curveTo(19f, 20.5f, 16f, 20f, 16f, 20f)
+            curveTo(7f, 18f, 4f, 8f, 4f, 5f)
+            curveTo(4f, 5f, 5f, 4f, 5f, 4f)
+        }
+    }
+
     val Video: ImageVector by lazy {
         strokeIcon("ChatVideo") {
             moveTo(3.5f, 6f); lineTo(16f, 6f); lineTo(16f, 18f); lineTo(3.5f, 18f); close()

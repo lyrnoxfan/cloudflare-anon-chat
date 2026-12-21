@@ -355,6 +355,8 @@ fun ChatPane(
                 onCopyRoomLink = copyRoomLink,
                 onCopyRoomId = copyRoomId,
                 onShareRoom = { actions.onShareRoom() },
+                onVoiceCall = { actions.onVoiceCall() },
+                onVideoCall = { actions.onVideoCall() },
             )
             if (state.offline) {
                 ChatOfflineBanner(palette)

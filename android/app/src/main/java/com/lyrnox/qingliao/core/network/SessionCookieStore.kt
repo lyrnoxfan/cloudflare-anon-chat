@@ -173,6 +173,25 @@ class SessionCookieStore(
 
     fun hasCookie(): Boolean = synchronized(lock) { cookie != null }
 
+    /** 导出当前会话 cookie 原始串，用于本机账号绑定；只应交给 CredentialCipher 加密保存。 */
+    fun exportRaw(): String? = synchronized(lock) { cookie?.toString() }
+
+    /** 恢复已绑定的会话 cookie；解析失败返回 false 且不改动当前 cookie。 */
+    fun importRaw(raw: String?): Boolean {
+        val parsed = parseAllowed(raw) ?: return false
+        synchronized(lock) {
+            cookie = parsed
+            try {
+                val encrypted = cipher.encrypt(parsed.toString())
+                val written = prefs.edit().putString(COOKIE_ENC_KEY, encrypted).commit()
+                if (written) removeLegacyLocked()
+            } catch (_: Exception) {
+                // 磁盘写入失败时仍保留内存 cookie，当前进程可用。
+            }
+        }
+        return true
+    }
+
     fun snapshot(): Cookie? = synchronized(lock) { cookie }
 
     companion object {

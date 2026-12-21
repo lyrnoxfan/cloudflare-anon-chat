@@ -100,10 +100,12 @@ class ApiClient(
         path: String,
         body: JSONObject? = null,
         emitSessionExpired: Boolean = true,
+        headers: Map<String, String> = emptyMap(),
     ): JSONObject {
         val builder = Request.Builder()
             .url(url(path))
             .header("Origin", ApiConstants.ORIGIN)
+        for ((k, v) in headers) builder.header(k, v)
         when {
             method == "GET" -> builder.get()
             else -> builder.method(method, (body ?: JSONObject()).toString().toRequestBody(jsonMedia))
@@ -304,6 +306,16 @@ class ApiClient(
         )
     }
 
+    override suspend fun callApi(roomId: String, op: String, body: JSONObject?, cap: String?): JSONObject {
+        if (!op.startsWith("call-")) throw ApiException(0, "通话操作无效", ApiErrorKind.BAD_REQUEST)
+        val headers = if (cap.isNullOrBlank()) emptyMap() else mapOf("x-call-cap" to cap)
+        return if (body == null) {
+            executeJson("GET", ApiConstants.roomPath(roomId, op), headers = headers)
+        } else {
+            executeJson("POST", ApiConstants.roomPath(roomId, op), body, headers = headers)
+        }
+    }
+
     override suspend fun resolveDownloadUrl(roomId: String, messageId: String): String {
         val j = executeJson(
             "GET",
@@ -431,6 +443,10 @@ class ApiClient(
         socketRef.set(wrapped)
         return wrapped
     }
+
+    override fun exportSessionCookie(): String? = cookieStore.exportRaw()
+
+    override fun restoreSessionCookie(raw: String?): Boolean = cookieStore.importRaw(raw)
 
     override fun clearAuth() {
         cookieStore.clear()

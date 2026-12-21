@@ -3,6 +3,25 @@ package com.lyrnox.qingliao.feature.settings
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import com.lyrnox.qingliao.core.ui.UserAvatar
+import com.lyrnox.qingliao.data.LocalAccountRepository
+import java.io.File
+import java.io.FileOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.lyrnox.qingliao.BuildConfig
 import com.lyrnox.qingliao.QingliaoApplication
+import com.lyrnox.qingliao.core.ui.Avatar
 import com.lyrnox.qingliao.feature.contacts.MyFriendCodeDialog
 
 /**
@@ -64,6 +84,23 @@ fun SettingsPane(onOpenConversation: (String) -> Unit) {
         ),
     )
     val state by vm.uiState.collectAsState()
+    var showAvatarDialog by remember { mutableStateOf(false) }
+    var showAccountDialog by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val file = saveAvatarFile(context, uri)
+                if (file != null) {
+                    container.preferences.setAvatarPath(file.absolutePath)
+                    UserAvatar.update(file.absolutePath)
+                    android.widget.Toast.makeText(context, "头像已更新", android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    android.widget.Toast.makeText(context, "无法读取所选图片", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     LaunchedEffect(vm) {
         vm.effects.collect { effect ->
@@ -79,7 +116,135 @@ fun SettingsPane(onOpenConversation: (String) -> Unit) {
         onIntent = vm::onIntent,
         onOpenConversation = onOpenConversation,
         onCopyId = { copyId(context, state) },
+        accountLabel = if (container.accountRepository.hasAccount()) container.accountRepository.username() else "未设置",
+        onEditAvatar = { showAvatarDialog = true },
+        onOpenAccount = { showAccountDialog = true },
     )
+    if (showAvatarDialog) {
+        AlertDialog(
+            onDismissRequest = { showAvatarDialog = false },
+            title = { Text("修改头像") },
+            text = { Text("头像只保存在本机，会显示在首页顶栏与「我的」页。") },
+            confirmButton = {
+                TextButton(onClick = { showAvatarDialog = false; avatarPicker.launch("image/*") }) { Text("从相册选择") }
+            },
+            dismissButton = {
+                Row {
+                    if (UserAvatar.path.isNotBlank()) {
+                        TextButton(onClick = {
+                            val old = UserAvatar.path
+                            runCatching { File(old).delete() }
+                            container.preferences.setAvatarPath("")
+                            UserAvatar.update("")
+                            showAvatarDialog = false
+                        }) { Text("恢复默认") }
+                    }
+                    TextButton(onClick = { showAvatarDialog = false }) { Text("取消") }
+                }
+            },
+        )
+    }
+    if (showAccountDialog) {
+        AccountPasswordDialog(
+            account = container.accountRepository,
+            currentCookie = { container.api.exportSessionCookie() },
+            onDismiss = { showAccountDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun AccountPasswordDialog(
+    account: LocalAccountRepository,
+    currentCookie: () -> String?,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var username by remember { mutableStateOf(account.username()) }
+    var password by remember { mutableStateOf("") }
+    var hasAccount by remember { mutableStateOf(account.hasAccount()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("账号与密码") },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                Text(
+                    "账号仅保存在本机，用于欢迎页用账号密码登录；密码只保存加盐哈希，不保存明文。",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it; error = null },
+                    label = { Text("账号（3–24 位字母/数字/_.-）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it; error = null },
+                    label = { Text(if (hasAccount) "新密码（至少 6 位）" else "密码（至少 6 位）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                error?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val result = account.setAccount(username, password)
+                result.fold(
+                    onSuccess = {
+                        account.updateSessionCookie(currentCookie())
+                        android.widget.Toast.makeText(context, "账号密码已设置", android.widget.Toast.LENGTH_SHORT).show()
+                        onDismiss()
+                    },
+                    onFailure = { error = it.message ?: "保存失败" },
+                )
+            }) { Text("保存") }
+        },
+        dismissButton = {
+            Row {
+                if (hasAccount) {
+                    TextButton(onClick = {
+                        account.clearAccount()
+                        android.widget.Toast.makeText(context, "已移除本机账号", android.widget.Toast.LENGTH_SHORT).show()
+                        onDismiss()
+                    }) { Text("移除账号", color = MaterialTheme.colorScheme.error) }
+                }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+        },
+    )
+}
+
+private suspend fun saveAvatarFile(context: Context, uri: Uri): File? = withContext(Dispatchers.IO) {
+    try {
+        val resolver = context.contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 512) sample *= 2
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+            ?: return@withContext null
+        val file = File(context.filesDir, "avatar.jpg")
+        FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+        bitmap.recycle()
+        file
+    } catch (_: Throwable) {
+        null
+    }
 }
 
 private fun copyId(context: Context, state: SettingsUiState) {
@@ -93,6 +258,9 @@ private fun SettingsContent(
     onIntent: (SettingsIntent) -> Unit,
     onOpenConversation: (String) -> Unit,
     onCopyId: () -> Unit,
+    accountLabel: String = "未设置",
+    onEditAvatar: () -> Unit = {},
+    onOpenAccount: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     if (state.loading) {
@@ -173,11 +341,22 @@ private fun SettingsContent(
         Spacer(Modifier.height(14.dp))
         SectionTitle("资料")
         SettingsCard {
+            SettingsRow("🖼️", "修改头像", value = if (UserAvatar.path.isNotBlank()) "已设置" else "首字头像") {
+                onEditAvatar()
+            }
             SettingsRow("✏️", "修改昵称", value = state.nickname.ifBlank { "—" }) {
                 onIntent(SettingsIntent.OpenDialog(SettingsDialog.Nickname))
             }
             SettingsRow("🎫", "我的好友码", showDivider = false) {
                 onIntent(SettingsIntent.OpenDialog(SettingsDialog.MyCode))
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        SectionTitle("账号")
+        SettingsCard {
+            SettingsRow("🔐", "账号与密码", value = accountLabel, showDivider = false) {
+                onOpenAccount()
             }
         }
 
@@ -424,24 +603,7 @@ private fun StatCard(label: String, value: String, modifier: Modifier = Modifier
 
 @Composable
 private fun SettingsAvatar(name: String, size: Dp) {
-    val colors = MaterialTheme.colorScheme
-    val trimmed = name.trim()
-    val initial = if (trimmed.isEmpty()) {
-        "?"
-    } else {
-        String(Character.toChars(trimmed.codePointAt(0))).uppercase()
-    }
-    Box(
-        Modifier.size(size).clip(CircleShape).background(colors.primaryContainer),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            initial,
-            color = colors.onPrimaryContainer,
-            fontWeight = FontWeight.Bold,
-            fontSize = (size.value * 0.38f).sp,
-        )
-    }
+    Avatar(name = name, size = size, useUserAvatar = true)
 }
 
 internal fun themeLabel(mode: Int): String = when (mode) {

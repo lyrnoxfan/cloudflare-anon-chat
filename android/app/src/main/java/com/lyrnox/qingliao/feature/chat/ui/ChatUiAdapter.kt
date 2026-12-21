@@ -154,6 +154,8 @@ fun chatUiCallbacks(
     onCancelRecording: () -> Unit = {},
     onShareRoom: () -> Unit = {},
     onOpenMembers: () -> Unit = {},
+    onVoiceCall: () -> Unit = {},
+    onVideoCall: () -> Unit = {},
 ): ChatUiCallbacks = ChatUiCallbacks(
     onDraftChange = { text ->
         viewModel.onEvent(ChatEvent.DraftChanged(text))
@@ -191,6 +193,8 @@ fun chatUiCallbacks(
     onCancelRecording = onCancelRecording,
     onOpenMembers = onOpenMembers,
     onShareRoom = onShareRoom,
+    onVoiceCall = onVoiceCall,
+    onVideoCall = onVideoCall,
     onSubmitPassword = { password -> viewModel.onEvent(ChatEvent.SubmitPassword(password)) },
     onDismissPasswordDialog = { viewModel.onEvent(ChatEvent.DismissPasswordDialog) },
 )

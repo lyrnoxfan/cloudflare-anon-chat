@@ -57,8 +57,8 @@ android {
         applicationId = "com.lyrnox.qingliao"
         minSdk = 26
         targetSdk = 35
-        versionCode = 100
-        versionName = "2.0.0-alpha1"
+        versionCode = 101
+        versionName = "2.0.0-alpha2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -153,6 +153,7 @@ dependencies {
     implementation("androidx.media3:media3-ui:$media3Version")
 
     implementation("androidx.work:work-runtime-ktx:$workVersion")
+    implementation("io.github.webrtc-sdk:android:125.6422.07")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")

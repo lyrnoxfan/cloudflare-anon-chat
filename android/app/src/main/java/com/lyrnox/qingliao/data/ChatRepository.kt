@@ -1362,21 +1362,63 @@ class ChatRepository(
     suspend fun myFriendCode(): Result<String> {
         ready()
         if (!isSignedIn()) return Result.failure(IllegalStateException(ApiErrorMessages.SESSION_EXPIRED_MESSAGE))
+        val nickname = prefs.nickname().trim()
+        val roomName = if (nickname.isEmpty()) "" else "$nickname 的好友房"
+
+        fun validCode(code: String?): FriendCode.Parsed? {
+            if (code.isNullOrBlank()) return null
+            return try { FriendCode.parse(code) } catch (_: Exception) { null }
+        }
+
+        // 1) 已有好友码：校验可解析；旧版本把房间名写进 n 字段，这里顺手修正为昵称。
         val existing = prefs.ownFriendCode()
-        if (!existing.isNullOrBlank()) return Result.success(existing)
+        val parsedExisting = validCode(existing)
+        if (parsedExisting != null) {
+            if (nickname.isNotEmpty() && parsedExisting.name != nickname) {
+                val normalized = FriendCode.encode(parsedExisting.roomId, nickname, parsedExisting.password)
+                runCatching { prefs.setOwnFriend(parsedExisting.roomId, roomName.ifBlank { "$nickname 的好友房" }, parsedExisting.password, normalized) }
+                return Result.success(normalized)
+            }
+            return Result.success(existing!!)
+        }
+
+        // 2) 有房号+口令但好友码损坏/缺失：本地重建，不重复向服务器建房。
+        val savedRoom = prefs.ownFriendRoomId()
+        val savedPassword = prefs.ownFriendPassword().orEmpty()
+        if (savedRoom.isNotBlank() && savedPassword.isNotBlank() && nickname.isNotEmpty()) {
+            val rebuilt = FriendCode.encode(savedRoom, nickname, savedPassword)
+            runCatching { prefs.setOwnFriend(savedRoom, roomName, savedPassword, rebuilt) }
+            return Result.success(rebuilt)
+        }
+
+        // 3) 扫描本地会话中名为「…的好友房」的私人房间，尽量复用旧房间。
+        val localOwn = withContext(Dispatchers.IO) {
+            try {
+                conversationDao.getByKindBlocking(ConversationKind.ROOM.value)
+                    .firstOrNull { it.roomId != LOBBY_ID && it.name.endsWith("的好友房") && it.passwordCipher.isNotBlank() }
+            } catch (_: Throwable) { null }
+        }
+        if (localOwn != null && nickname.isNotEmpty()) {
+            val pwd = decryptPassword(localOwn.passwordCipher)
+            if (pwd.isNotBlank()) {
+                val rebuilt = FriendCode.encode(localOwn.roomId, nickname, pwd)
+                runCatching { prefs.setOwnFriend(localOwn.roomId, localOwn.name, pwd, rebuilt) }
+                return Result.success(rebuilt)
+            }
+        }
+
+        if (nickname.isEmpty()) return Result.failure(IllegalStateException("请先设置昵称"))
         return friendCodeMutex.withLock {
             val recheck = prefs.ownFriendCode()
-            if (!recheck.isNullOrBlank()) return@withLock Result.success(recheck)
-            val nickname = prefs.nickname().trim()
-            if (nickname.isEmpty()) return@withLock Result.failure(IllegalStateException("请先设置昵称"))
+            val parsedRecheck = validCode(recheck)
+            if (parsedRecheck != null) return@withLock Result.success(recheck!!)
             try {
-                val roomName = "$nickname 的好友房"
                 val password = randomPassword(16)
                 val room = api.createRoom(roomName, password)
                 if (room.id.isBlank()) {
                     return@withLock Result.failure(IllegalStateException("生成好友码失败"))
                 }
-                val code = FriendCode.encode(room.id, roomName, password)
+                val code = FriendCode.encode(room.id, nickname, password)
                 val now = System.currentTimeMillis()
                 val cipher = encryptPassword(password)
                 db.withTransaction {

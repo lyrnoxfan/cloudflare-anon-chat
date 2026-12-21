@@ -155,6 +155,8 @@ fun ChatTopBar(
     onCopyRoomLink: () -> Unit,
     onCopyRoomId: () -> Unit,
     onShareRoom: () -> Unit,
+    onVoiceCall: () -> Unit = {},
+    onVideoCall: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -187,6 +189,8 @@ fun ChatTopBar(
                     onCopyRoomLink = onCopyRoomLink,
                     onCopyRoomId = onCopyRoomId,
                     onShareRoom = onShareRoom,
+                    onVoiceCall = onVoiceCall,
+                    onVideoCall = onVideoCall,
                 )
             }
         }
@@ -204,6 +208,8 @@ private fun ChatNormalTopRow(
     onCopyRoomLink: () -> Unit,
     onCopyRoomId: () -> Unit,
     onShareRoom: () -> Unit,
+    onVoiceCall: () -> Unit = {},
+    onVideoCall: () -> Unit = {},
 ) {
     val (statusText, statusColor) = chatConnectionStatus(state, palette)
     var menuOpen by remember { mutableStateOf(false) }
@@ -274,6 +280,12 @@ private fun ChatNormalTopRow(
                     }
                 }
             }
+        }
+        IconButton(onClick = onVoiceCall) {
+            Icon(ChatIcons.Phone, contentDescription = "语音通话", tint = palette.topBarContent)
+        }
+        IconButton(onClick = onVideoCall) {
+            Icon(ChatIcons.Video, contentDescription = "视频通话", tint = palette.topBarContent)
         }
         IconButton(onClick = onSearchClick) {
             Icon(ChatIcons.Search, contentDescription = "搜索消息", tint = palette.topBarContent)

@@ -118,7 +118,7 @@ fun HomeTopBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (tab == HomeTab.CHATS) {
-                Avatar(state.nickname.ifBlank { "轻聊" }, 40.dp)
+                Avatar(state.nickname.ifBlank { "轻聊" }, 40.dp, useUserAvatar = true)
                 Spacer(Modifier.width(12.dp))
             }
             Column(Modifier.weight(1f)) {

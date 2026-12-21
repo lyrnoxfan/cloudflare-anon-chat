@@ -34,6 +34,12 @@ class AppPreferences(
         const val KEY_LEGACY_MIGRATION_STATE = "legacy_migration_state"
         const val KEY_LEGACY_BACKUP_RAW_ENC = "legacy_backup_raw_enc"
         const val KEY_EXPLICIT_SIGN_OUT = "explicit_sign_out"
+        const val KEY_AVATAR_PATH = "avatar_path"
+        const val KEY_ACCOUNT_USERNAME = "account_username"
+        const val KEY_ACCOUNT_NICKNAME = "account_nickname"
+        const val KEY_ACCOUNT_SALT = "account_salt"
+        const val KEY_ACCOUNT_HASH = "account_hash"
+        const val KEY_ACCOUNT_COOKIE_ENC = "account_cookie_enc"
 
         /** 旧明文键（仅用于一次性迁移，不得写入）。 */
         const val LEGACY_KEY_OWN_FRIEND_PASSWORD = "own_friend_password"
@@ -145,6 +151,53 @@ class AppPreferences(
 
     fun setThemeMode(value: Int) {
         prefs.edit().putInt(KEY_THEME_MODE, value.coerceIn(0, 2)).commit()
+    }
+
+    fun avatarPath(): String = string(KEY_AVATAR_PATH)
+
+    fun setAvatarPath(value: String) {
+        prefs.edit().putString(KEY_AVATAR_PATH, value).commit()
+    }
+
+    fun accountUsername(): String = string(KEY_ACCOUNT_USERNAME)
+    fun accountNickname(): String = string(KEY_ACCOUNT_NICKNAME)
+    fun accountSalt(): String = string(KEY_ACCOUNT_SALT)
+    fun accountHash(): String = string(KEY_ACCOUNT_HASH)
+
+    fun setAccount(username: String, nickname: String, salt: String, hash: String) {
+        prefs.edit()
+            .putString(KEY_ACCOUNT_USERNAME, username)
+            .putString(KEY_ACCOUNT_NICKNAME, nickname)
+            .putString(KEY_ACCOUNT_SALT, salt)
+            .putString(KEY_ACCOUNT_HASH, hash)
+            .commit()
+    }
+
+    fun setAccountSessionCookie(cookie: String) {
+        if (cookie.isBlank()) {
+            prefs.edit().remove(KEY_ACCOUNT_COOKIE_ENC).commit()
+            return
+        }
+        val encrypted = try { cipher.encrypt(cookie) } catch (_: Throwable) { "" }
+        if (encrypted.isNotBlank()) {
+            prefs.edit().putString(KEY_ACCOUNT_COOKIE_ENC, encrypted).commit()
+        }
+    }
+
+    fun accountSessionCookie(): String? {
+        val enc = prefs.getString(KEY_ACCOUNT_COOKIE_ENC, null) ?: return null
+        if (enc.isBlank()) return null
+        return try { cipher.decrypt(enc) } catch (_: Throwable) { null }
+    }
+
+    fun clearAccount() {
+        prefs.edit()
+            .remove(KEY_ACCOUNT_USERNAME)
+            .remove(KEY_ACCOUNT_NICKNAME)
+            .remove(KEY_ACCOUNT_SALT)
+            .remove(KEY_ACCOUNT_HASH)
+            .remove(KEY_ACCOUNT_COOKIE_ENC)
+            .commit()
     }
 
     fun ownFriendRoomId(): String = string(KEY_OWN_FRIEND_ROOM_ID)

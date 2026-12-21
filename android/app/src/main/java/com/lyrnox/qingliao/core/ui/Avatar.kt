@@ -1,5 +1,7 @@
 package com.lyrnox.qingliao.core.ui
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -7,13 +9,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -22,6 +29,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.io.File
+
+/** 当前登录用户的本机头像路径（空串表示使用首字头像）。由 AppContainer 启动时与设置页更新。 */
+object UserAvatar {
+    var path by mutableStateOf("")
+        private set
+
+    fun update(value: String) {
+        path = value
+    }
+}
 
 /**
  * 圆形首字头像：按昵称稳定取色，渐变色块上显示首字符。
@@ -34,6 +52,7 @@ fun Avatar(
     size: Dp = 44.dp,
     modifier: Modifier = Modifier,
     contentDescription: String? = null,
+    useUserAvatar: Boolean = false,
 ) {
     val trimmed = name.trim()
     val initial = remember(trimmed) { avatarInitial(trimmed) }
@@ -46,6 +65,20 @@ fun Avatar(
         Modifier.semantics { this.contentDescription = contentDescription }
     } else {
         Modifier.clearAndSetSemantics {}
+    }
+    val customBitmap = if (useUserAvatar && UserAvatar.path.isNotBlank()) {
+        remember(UserAvatar.path) {
+            runCatching { BitmapFactory.decodeFile(File(UserAvatar.path).absolutePath) }.getOrNull()
+        }
+    } else null
+    if (customBitmap != null) {
+        Image(
+            bitmap = customBitmap.asImageBitmap(),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = modifier.size(size).clip(CircleShape).then(accessibility),
+        )
+        return
     }
     Box(
         modifier = modifier

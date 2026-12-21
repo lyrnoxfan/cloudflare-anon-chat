@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -69,7 +70,7 @@ fun AuthRoute(onAuthenticated: () -> Unit) {
 
 /** 可注入 fake AuthViewModel 的入口（Compose UI 测试用）。 */
 @Composable
-fun AuthRoute(viewModel: AuthViewModel, onAuthenticated: () -> Unit) {
+fun AuthRoute(viewModel: AuthViewModel, onAuthenticated: () -> Unit, onOpenAccountLogin: (() -> Unit)? = null) {
     val state by viewModel.state.collectAsState()
     // 每次进入欢迎页重置瞬时状态（退出登录后重新进入可再次提交）。
     LaunchedEffect(viewModel) {
@@ -81,7 +82,7 @@ fun AuthRoute(viewModel: AuthViewModel, onAuthenticated: () -> Unit) {
             if (effect is AuthEffect.Authenticated) onAuthenticated()
         }
     }
-    AuthScreen(state = state, onEvent = viewModel::onEvent)
+    AuthScreen(state = state, onEvent = viewModel::onEvent, onOpenAccountLogin = onOpenAccountLogin)
 }
 
 /** 纯无状态欢迎页，可直接喂 [AuthUiState] 做 UI 测试。 */
@@ -90,6 +91,7 @@ fun AuthScreen(
     state: AuthUiState,
     onEvent: (AuthEvent) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenAccountLogin: (() -> Unit)? = null,
 ) {
     if (state.restoring) {
         AuthRestoringScreen(modifier)
@@ -228,6 +230,13 @@ fun AuthScreen(
                             loading = state.busy,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        if (onOpenAccountLogin != null) {
+                            TextButton(
+                                onClick = onOpenAccountLogin,
+                                enabled = !state.busy,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("账号密码登录 / 注册") }
+                        }
                     }
                 }
             }

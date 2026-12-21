@@ -56,6 +56,8 @@ fun ChatRoute(
     onStopRecording: () -> Unit = {},
     onCancelRecording: () -> Unit = {},
     onShareRoom: () -> Unit = {},
+    onVoiceCall: () -> Unit = {},
+    onVideoCall: () -> Unit = {},
     recording: Boolean = false,
     recordSeconds: Int = 0,
 ) {
@@ -134,6 +136,8 @@ fun ChatRoute(
             onStopRecording = onStopRecording,
             onCancelRecording = onCancelRecording,
             onShareRoom = onShareRoom,
+            onVoiceCall = onVoiceCall,
+            onVideoCall = onVideoCall,
         )
     }
 
@@ -171,6 +175,8 @@ fun ChatRoute(
     onStopRecording: () -> Unit = {},
     onCancelRecording: () -> Unit = {},
     onShareRoom: () -> Unit = {},
+    onVoiceCall: () -> Unit = {},
+    onVideoCall: () -> Unit = {},
     recording: Boolean = false,
     recordSeconds: Int = 0,
 ) {
@@ -192,6 +198,8 @@ fun ChatRoute(
         onStopRecording = onStopRecording,
         onCancelRecording = onCancelRecording,
         onShareRoom = onShareRoom,
+        onVoiceCall = onVoiceCall,
+        onVideoCall = onVideoCall,
         recording = recording,
         recordSeconds = recordSeconds,
     )
@@ -220,6 +228,8 @@ fun ChatRoute(
     onStopRecording: () -> Unit = {},
     onCancelRecording: () -> Unit = {},
     onShareRoom: () -> Unit = {},
+    onVoiceCall: () -> Unit = {},
+    onVideoCall: () -> Unit = {},
     recording: Boolean = false,
     recordSeconds: Int = 0,
 ) {
@@ -245,6 +255,8 @@ fun ChatRoute(
         onStopRecording = onStopRecording,
         onCancelRecording = onCancelRecording,
         onShareRoom = onShareRoom,
+        onVoiceCall = onVoiceCall,
+        onVideoCall = onVideoCall,
         recording = recording,
         recordSeconds = recordSeconds,
     )

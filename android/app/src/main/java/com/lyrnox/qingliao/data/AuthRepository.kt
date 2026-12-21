@@ -29,6 +29,7 @@ class AuthRepository(
     private val prefs: AppPreferences,
     private val scope: CoroutineScope,
     private val storageGate: StorageGate? = null,
+    private val onSessionSaved: (() -> Unit)? = null,
 ) {
     private val _authState = MutableStateFlow<AuthState>(AuthState.Restoring)
     val authState: StateFlow<AuthState> = _authState.asStateFlow()
@@ -142,6 +143,39 @@ class AuthRepository(
         }
     }
 
+    /** 本机账号登录：优先恢复绑定的匿名会话，会话失效时才创建新会话。 */
+    suspend fun signInWithRestoredSession(nickname: String): Result<SessionProfile> {
+        val normalized = normalizeNickname(nickname)
+        val validation = validateNickname(normalized)
+        if (validation != null) return Result.failure(IllegalArgumentException(validation))
+        return mutex.withLock {
+            val previous = _authState.value
+            _authState.value = AuthState.SigningIn
+            try {
+                val restored = try {
+                    api.getSession()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
+                }
+                val session = restored ?: api.createSession(normalized)
+                val profile = saveSignedIn(session.id, session.nickname.ifBlank { normalized })
+                _authState.value = AuthState.SignedIn(profile)
+                Result.success(profile)
+            } catch (e: CancellationException) {
+                _authState.value = previous
+                throw e
+            } catch (e: Throwable) {
+                _authState.value = when {
+                    previous is AuthState.SignedIn -> previous
+                    else -> AuthState.SignedOut(prefillNickname = normalized)
+                }
+                Result.failure(e)
+            }
+        }
+    }
+
     suspend fun changeNickname(nickname: String): Result<SessionProfile> {
         val normalized = normalizeNickname(nickname)
         val validation = validateNickname(normalized)
@@ -187,6 +221,7 @@ class AuthRepository(
         prefs.setNickname(nickname)
         prefs.setIdentity(id)
         prefs.markSignedIn()
+        runCatching { onSessionSaved?.invoke() }
         return SessionProfile(id, nickname)
     }
 

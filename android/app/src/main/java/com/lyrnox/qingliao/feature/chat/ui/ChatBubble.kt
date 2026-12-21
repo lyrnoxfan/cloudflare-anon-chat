@@ -110,7 +110,7 @@ fun ChatMessageBubble(
     val targetBg = if (highlighted) lerp(baseBg, palette.highlight, 0.42f) else baseBg
     val bg by animateColorAsState(targetValue = targetBg, animationSpec = tween(220), label = "chatBubbleBg")
     val hasMedia = !message.deleted && message.isAttachment
-    val canOpen = hasMedia && !message.isOutbox
+    val canOpen = hasMedia && !message.isOutbox && message.kind != "audio"
     val topPadding = if (position == BubblePosition.FIRST || position == BubblePosition.SINGLE) 6.dp else 2.dp
     val avatarName = message.nickname.ifBlank { "匿名" }
 

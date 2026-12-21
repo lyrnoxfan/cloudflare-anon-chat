@@ -224,6 +224,8 @@ data class ChatUiCallbacks(
     val onCopyRoomLink: () -> Unit = {},
     val onCopyRoomId: () -> Unit = {},
     val onShareRoom: () -> Unit = {},
+    val onVoiceCall: () -> Unit = {},
+    val onVideoCall: () -> Unit = {},
     val onSubmitPassword: (String) -> Unit = {},
     val onDismissPasswordDialog: () -> Unit = {},
 )
