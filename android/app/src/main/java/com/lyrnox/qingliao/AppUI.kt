@@ -1451,7 +1451,11 @@ fun NicknameDialog(vm: MainViewModel, onClose: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton(onClick = { vm.saveNickname(name.trim()) { e -> error = e; if (e == null) onClose() } }) { Text("保存") }
+            TextButton(onClick = {
+                val v = name.trim()
+                if (v.isEmpty()) error = "请填写昵称"
+                else vm.saveNickname(v) { e -> error = e; if (e == null) onClose() }
+            }) { Text("保存") }
         },
         dismissButton = { TextButton(onClick = onClose) { Text("取消") } }
     )
@@ -1483,7 +1487,8 @@ fun CreateRoomDialog(vm: MainViewModel, onClose: () -> Unit) {
         },
         confirmButton = {
             TextButton(onClick = {
-                if (password.length < 8) error = "口令至少 8 个字符"
+                if (name.trim().isEmpty()) error = "请填写房间名称"
+                else if (password.length < 8) error = "口令至少 8 个字符"
                 else vm.createRoom(name.trim(), password) { e -> error = e; if (e == null) onClose() }
             }) { Text("创建") }
         },
@@ -1502,7 +1507,7 @@ fun JoinRoomDialog(vm: MainViewModel, initialId: String = "", onClose: () -> Uni
         text = {
             Column(Modifier.fillMaxWidth()) {
                 OutlinedTextField(
-                    value = id, onValueChange = { id = it },
+                    value = id, onValueChange = { id = it; error = null },
                     label = { Text("房号") }, singleLine = true,
                     shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()
                 )
@@ -1516,7 +1521,12 @@ fun JoinRoomDialog(vm: MainViewModel, initialId: String = "", onClose: () -> Uni
             }
         },
         confirmButton = {
-            TextButton(onClick = { vm.joinRoom(id.trim(), password) { e -> error = e; if (e == null) onClose() } }) { Text("加入") }
+            TextButton(onClick = {
+                val v = id.trim()
+                if (!v.matches(Regex("[A-Za-z0-9-]{1,80}"))) error = "房号格式不正确"
+                else if (password.isEmpty()) error = "请填写房间口令"
+                else vm.joinRoom(v, password) { e -> error = e; if (e == null) onClose() }
+            }) { Text("加入") }
         },
         dismissButton = { TextButton(onClick = onClose) { Text("取消") } }
     )
