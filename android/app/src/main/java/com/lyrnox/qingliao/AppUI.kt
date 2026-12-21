@@ -892,6 +892,15 @@ fun ChatScreen(vm: MainViewModel) {
                                 copyToClipboard(ctx, "轻聊房间", link)
                                 vm.toast(if (c.kind == "lobby") "大厅链接已复制" else "房间链接已复制，口令请另行告知对方")
                             })
+                            DropdownMenuItem(text = { Text("分享房间链接") }, onClick = {
+                                showMenu = false
+                                val link = if (c.kind == "lobby") "https://chat.lyrnox.com/" else "https://chat.lyrnox.com/?room=${c.roomId}"
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, if (c.kind == "lobby") "来轻聊公共大厅聊天：$link" else "来轻聊房间 ${c.name}：$link")
+                                }
+                                ctx.startActivity(Intent.createChooser(send, "分享房间"))
+                            })
                         }
                     }
                 }
