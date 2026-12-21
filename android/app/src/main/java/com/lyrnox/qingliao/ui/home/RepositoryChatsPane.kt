@@ -202,9 +202,9 @@ class RepositoryChatsViewModel(
         }
     }
 
-    fun createRoom(name: String, password: String, onDone: (String?, String?) -> Unit) {
+    fun createRoom(name: String, password: String, customRoomId: String, onDone: (String?, String?) -> Unit) {
         viewModelScope.launch {
-            chatRepository.createRoom(name, password).fold(
+            chatRepository.createRoom(name, password, customRoomId.ifBlank { null }).fold(
                 onSuccess = { roomId -> onDone(roomId, null) },
                 onFailure = { error -> onDone(null, error.friendly()) },
             )

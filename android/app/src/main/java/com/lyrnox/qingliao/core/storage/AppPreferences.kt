@@ -160,6 +160,10 @@ class AppPreferences(
     }
 
     fun accountUsername(): String = string(KEY_ACCOUNT_USERNAME)
+
+    fun setAccountUsername(value: String) {
+        prefs.edit().putString(KEY_ACCOUNT_USERNAME, value).commit()
+    }
     fun accountNickname(): String = string(KEY_ACCOUNT_NICKNAME)
     fun accountSalt(): String = string(KEY_ACCOUNT_SALT)
     fun accountHash(): String = string(KEY_ACCOUNT_HASH)

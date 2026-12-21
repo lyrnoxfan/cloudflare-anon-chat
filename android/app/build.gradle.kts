@@ -57,8 +57,8 @@ android {
         applicationId = "com.lyrnox.qingliao"
         minSdk = 26
         targetSdk = 35
-        versionCode = 101
-        versionName = "2.0.0-alpha2"
+        versionCode = 102
+        versionName = "2.0.0-alpha3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

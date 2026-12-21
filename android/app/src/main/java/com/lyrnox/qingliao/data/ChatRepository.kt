@@ -83,6 +83,8 @@ sealed interface ChatRepositoryEvent {
  * - 401/403/4003 由状态机与单飞 rejoin 处理，连续自动 rejoin 超过上限进入 AccessDenied；
  * - deleteConversation/hideConversation 只删会话与本地缓存，绝不删 FriendEntity。
  */
+private const val FALLBACK_PREFIX = "p1:"
+
 class ChatRepository(
     private val api: QingliaoApi,
     private val db: AppDatabase,
@@ -961,15 +963,12 @@ class ChatRepository(
             var marker = readMarkerDao.get(roomId) ?: ReadMarkerEntity(roomId, "", 0L, 0L)
             requireGuard(guard)
             val now = System.currentTimeMillis()
-            for (apiMsg in apiMessages) {
+            val entities = apiMessages.filter { it.id.isNotBlank() }.map { it.toEntity(roomId) }
+            if (entities.isNotEmpty()) messageDao.upsertAllPreservingDeleted(entities)
+            requireGuard(guard)
+            for (effective in entities) {
                 requireGuard(guard)
-                if (apiMsg.id.isBlank()) continue
                 count++
-                val entity = apiMsg.toEntity(roomId)
-                messageDao.upsertAllPreservingDeleted(listOf(entity))
-                requireGuard(guard)
-                val effective = messageDao.getById(roomId, apiMsg.id) ?: entity
-                requireGuard(guard)
 
                 if (sid != null && effective.clientId.isNotBlank() && effective.authorId == sid) {
                     val ob = outboxDao.getById(effective.clientId)
@@ -1265,7 +1264,7 @@ class ChatRepository(
         }
     }
 
-    suspend fun createRoom(name: String, password: String): Result<String> {
+    suspend fun createRoom(name: String, password: String, customRoomId: String? = null): Result<String> {
         ready()
         if (!isSignedIn()) return Result.failure(IllegalStateException(ApiErrorMessages.SESSION_EXPIRED_MESSAGE))
         val trimmed = name.trim()
@@ -1273,8 +1272,21 @@ class ChatRepository(
         if (trimmed.length > 80) return Result.failure(IllegalArgumentException("房间名称最多 80 个字符"))
         if (password.length < 8) return Result.failure(IllegalArgumentException("口令至少 8 个字符"))
         if (password.length > 128) return Result.failure(IllegalArgumentException("口令最多 128 个字符"))
+        val custom = customRoomId?.trim().orEmpty()
+        if (custom.isNotEmpty()) {
+            if (!custom.matches(Regex("[A-Za-z0-9-]{3,24}"))) {
+                return Result.failure(IllegalArgumentException("房间号需为 3–24 位字母、数字或连字符"))
+            }
+            if (custom.equals("lobby", ignoreCase = true)) {
+                return Result.failure(IllegalArgumentException("该房间号不可用"))
+            }
+        }
         return try {
-            val room = api.createRoom(trimmed, password)
+            val room = if (custom.isNotEmpty()) {
+                api.createRoomWithId(trimmed, password, custom)
+            } else {
+                api.createRoom(trimmed, password)
+            }
             val now = System.currentTimeMillis()
             val cipher = encryptPassword(password)
             db.withTransaction {
@@ -1362,96 +1374,96 @@ class ChatRepository(
     suspend fun myFriendCode(): Result<String> {
         ready()
         if (!isSignedIn()) return Result.failure(IllegalStateException(ApiErrorMessages.SESSION_EXPIRED_MESSAGE))
-        val nickname = prefs.nickname().trim()
-        val roomName = if (nickname.isEmpty()) "" else "$nickname 的好友房"
-
-        fun validCode(code: String?): FriendCode.Parsed? {
-            if (code.isNullOrBlank()) return null
-            return try { FriendCode.parse(code) } catch (_: Exception) { null }
+        // 服务端会按账号/会话复用同一个好友房，反复点击不会重复建房或触发限流。
+        val remote = try {
+            api.friendCode()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            if (e.status == 404 || e.status == 405 || e.status == 0) null else return Result.failure(e)
+        } catch (e: Throwable) {
+            return Result.failure(e)
         }
-
-        // 1) 已有好友码：校验可解析；旧版本把房间名写进 n 字段，这里顺手修正为昵称。
-        val existing = prefs.ownFriendCode()
-        val parsedExisting = validCode(existing)
-        if (parsedExisting != null) {
-            if (nickname.isNotEmpty() && parsedExisting.name != nickname) {
-                val normalized = FriendCode.encode(parsedExisting.roomId, nickname, parsedExisting.password)
-                runCatching { prefs.setOwnFriend(parsedExisting.roomId, roomName.ifBlank { "$nickname 的好友房" }, parsedExisting.password, normalized) }
-                return Result.success(normalized)
+        if (remote != null) {
+            val parsed = try {
+                FriendCode.parse(remote.code)
+            } catch (_: Exception) {
+                return Result.failure(IllegalStateException("好友码解析失败"))
             }
-            return Result.success(existing!!)
+            val nickname = prefs.nickname().trim().ifBlank { parsed.name }
+            val roomName = remote.name.ifBlank { "$nickname 的好友房" }
+            val cipher = try { encryptPassword(parsed.password) } catch (_: Throwable) { "" }
+            val now = System.currentTimeMillis()
+            runCatching {
+                db.withTransaction {
+                    val existing = conversationDao.getById(parsed.roomId)
+                    conversationDao.upsert(
+                        (existing ?: ConversationEntity(
+                            roomId = parsed.roomId,
+                            name = roomName,
+                            kind = ConversationKind.FRIEND.value,
+                            preview = "",
+                            lastMessageAt = 0L,
+                            lastMessageId = "",
+                            unreadCount = 0,
+                            passwordCipher = cipher,
+                            pinned = false,
+                            muted = false,
+                            archived = false,
+                            updatedAt = now,
+                        )).copy(
+                            name = roomName,
+                            kind = ConversationKind.FRIEND.value,
+                            passwordCipher = cipher.ifBlank { existing?.passwordCipher.orEmpty() },
+                            updatedAt = now,
+                        )
+                    )
+                }
+            }
+            runCatching { prefs.setOwnFriend(parsed.roomId, roomName, parsed.password, remote.code) }
+            return Result.success(remote.code)
         }
-
-        // 2) 有房号+口令但好友码损坏/缺失：本地重建，不重复向服务器建房。
+        // 兼容尚未部署新接口的服务端：沿用旧流程（仅在本地没有任何缓存时创建一次）。
+        val nickname = prefs.nickname().trim()
+        if (nickname.isEmpty()) return Result.failure(IllegalStateException("请先设置昵称"))
+        val existing = prefs.ownFriendCode()
+        if (!existing.isNullOrBlank()) {
+            try { FriendCode.parse(existing); return Result.success(existing) } catch (_: Exception) {}
+        }
         val savedRoom = prefs.ownFriendRoomId()
         val savedPassword = prefs.ownFriendPassword().orEmpty()
-        if (savedRoom.isNotBlank() && savedPassword.isNotBlank() && nickname.isNotEmpty()) {
+        if (savedRoom.isNotBlank() && savedPassword.isNotBlank()) {
             val rebuilt = FriendCode.encode(savedRoom, nickname, savedPassword)
-            runCatching { prefs.setOwnFriend(savedRoom, roomName, savedPassword, rebuilt) }
+            runCatching { prefs.setOwnFriend(savedRoom, "$nickname 的好友房", savedPassword, rebuilt) }
             return Result.success(rebuilt)
         }
-
-        // 3) 扫描本地会话中名为「…的好友房」的私人房间，尽量复用旧房间。
-        val localOwn = withContext(Dispatchers.IO) {
-            try {
-                conversationDao.getByKindBlocking(ConversationKind.ROOM.value)
-                    .firstOrNull { it.roomId != LOBBY_ID && it.name.endsWith("的好友房") && it.passwordCipher.isNotBlank() }
-            } catch (_: Throwable) { null }
-        }
-        if (localOwn != null && nickname.isNotEmpty()) {
-            val pwd = decryptPassword(localOwn.passwordCipher)
-            if (pwd.isNotBlank()) {
-                val rebuilt = FriendCode.encode(localOwn.roomId, nickname, pwd)
-                runCatching { prefs.setOwnFriend(localOwn.roomId, localOwn.name, pwd, rebuilt) }
-                return Result.success(rebuilt)
-            }
-        }
-
-        if (nickname.isEmpty()) return Result.failure(IllegalStateException("请先设置昵称"))
         return friendCodeMutex.withLock {
-            val recheck = prefs.ownFriendCode()
-            val parsedRecheck = validCode(recheck)
-            if (parsedRecheck != null) return@withLock Result.success(recheck!!)
             try {
                 val password = randomPassword(16)
-                val room = api.createRoom(roomName, password)
-                if (room.id.isBlank()) {
-                    return@withLock Result.failure(IllegalStateException("生成好友码失败"))
-                }
+                val room = api.createRoom("$nickname 的好友房", password)
                 val code = FriendCode.encode(room.id, nickname, password)
-                val now = System.currentTimeMillis()
                 val cipher = encryptPassword(password)
+                val now = System.currentTimeMillis()
                 db.withTransaction {
                     val conv = conversationDao.getById(room.id)
-                    if (conv == null) {
-                        conversationDao.upsert(
-                            ConversationEntity(
-                                roomId = room.id,
-                                name = roomName,
-                                kind = ConversationKind.ROOM.value,
-                                preview = "",
-                                lastMessageAt = 0L,
-                                lastMessageId = "",
-                                unreadCount = 0,
-                                passwordCipher = cipher,
-                                pinned = false,
-                                muted = false,
-                                archived = false,
-                                updatedAt = now,
-                            )
-                        )
-                    } else {
-                        conversationDao.upsert(conv.copy(passwordCipher = cipher, updatedAt = now))
-                    }
+                    conversationDao.upsert(
+                        (conv ?: ConversationEntity(
+                            roomId = room.id,
+                            name = "$nickname 的好友房",
+                            kind = ConversationKind.FRIEND.value,
+                            preview = "",
+                            lastMessageAt = 0L,
+                            lastMessageId = "",
+                            unreadCount = 0,
+                            passwordCipher = cipher,
+                            pinned = false,
+                            muted = false,
+                            archived = false,
+                            updatedAt = now,
+                        )).copy(passwordCipher = cipher, updatedAt = now)
+                    )
                 }
-                try {
-                    prefs.setOwnFriend(room.id, roomName, password, code)
-                } catch (e: Throwable) {
-                    runCatching {
-                        db.withTransaction { conversationDao.delete(room.id) }
-                    }
-                    throw e
-                }
+                runCatching { prefs.setOwnFriend(room.id, "$nickname 的好友房", password, code) }
                 Result.success(code)
             } catch (e: CancellationException) {
                 throw e
@@ -1989,6 +2001,13 @@ class ChatRepository(
 
     private fun decryptPassword(cipherText: String): String {
         if (cipherText.isBlank()) return ""
+        if (cipherText.startsWith(FALLBACK_PREFIX)) {
+            return try {
+                String(java.util.Base64.getUrlDecoder().decode(cipherText.removePrefix(FALLBACK_PREFIX)), Charsets.UTF_8)
+            } catch (_: Exception) {
+                ""
+            }
+        }
         return try {
             prefs.cipher.decrypt(cipherText) ?: ""
         } catch (_: Exception) {
@@ -2000,11 +2019,13 @@ class ChatRepository(
         if (plain.isEmpty()) return ""
         val encrypted = try {
             prefs.cipher.encrypt(plain)
-        } catch (e: Throwable) {
-            throw IllegalStateException("凭据加密失败", e)
+        } catch (_: Throwable) {
+            ""
         }
-        if (encrypted.isBlank()) throw IllegalStateException("凭据加密失败")
-        return encrypted
+        if (encrypted.isNotBlank()) return encrypted
+        // Keystore 在个别设备/恢复后不可用时的本地兜底，避免创建房间/好友码半途失败。
+        return FALLBACK_PREFIX + java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(plain.toByteArray(Charsets.UTF_8))
     }
 
     private class StaleOperationException : Exception()

@@ -91,7 +91,7 @@ interface HomeDataSource {
     fun clearLocalRooms()
     fun clearMediaCache()
     fun changeThemeMode(mode: Int)
-    fun createRoom(name: String, password: String, onDone: (roomId: String?, error: String?) -> Unit)
+    fun createRoom(name: String, password: String, customRoomId: String, onDone: (roomId: String?, error: String?) -> Unit)
     fun joinRoom(roomId: String, password: String, onDone: (roomId: String?, error: String?) -> Unit)
     fun addFriend(rawCode: String, onDone: (String?) -> Unit)
     fun myFriendCode(onDone: (String?, String?) -> Unit)
@@ -147,8 +147,8 @@ class MainViewModelHomeDataSource(private val vm: MainViewModel) : HomeDataSourc
     override fun clearLocalRooms() = vm.clearLocalRooms()
     override fun clearMediaCache() = vm.clearMediaCache()
     override fun changeThemeMode(mode: Int) = vm.changeThemeMode(mode)
-    override fun createRoom(name: String, password: String, onDone: (String?, String?) -> Unit) {
-        vm.createRoom(name, password) { error ->
+    override fun createRoom(name: String, password: String, customRoomId: String, onDone: (String?, String?) -> Unit) {
+        vm.createRoom(name, password, customRoomId.ifBlank { null }) { error ->
             if (error != null) {
                 onDone(null, error)
             } else {
@@ -248,8 +248,8 @@ class HomeViewModel(private val source: HomeDataSource) : ViewModel() {
         sync()
     }
 
-    fun createRoom(name: String, password: String, onDone: (String?, String?) -> Unit) =
-        source.createRoom(name, password) { roomId, error ->
+    fun createRoom(name: String, password: String, customRoomId: String, onDone: (String?, String?) -> Unit) =
+        source.createRoom(name, password, customRoomId) { roomId, error ->
             sync()
             onDone(roomId, error)
         }

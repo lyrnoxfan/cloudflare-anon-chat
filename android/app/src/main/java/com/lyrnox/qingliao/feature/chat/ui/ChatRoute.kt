@@ -63,8 +63,17 @@ fun ChatRoute(
 ) {
     val runtimeState by viewModel.state.collectAsStateWithLifecycle()
     val effectiveRoomKind = if (runtimeState.roomId == "lobby") "lobby" else roomKind.ifBlank { "room" }
-    val state = remember(runtimeState, effectiveRoomKind, recording, recordSeconds) {
-        runtimeState.toUiState(effectiveRoomKind, recording = recording, recordSeconds = recordSeconds)
+    // 草稿/连接态每秒变化时复用已映射消息列表，避免整表重建导致输入和发送卡顿。
+    val uiMessages = remember(runtimeState.messages, runtimeState.roomId) {
+        runtimeState.messages.map { it.toUiMessage(fallbackRoomId = runtimeState.roomId) }
+    }
+    val state = remember(runtimeState, effectiveRoomKind, recording, recordSeconds, uiMessages) {
+        runtimeState.toUiState(
+            effectiveRoomKind,
+            recording = recording,
+            recordSeconds = recordSeconds,
+            precomputedMessages = uiMessages,
+        )
     }
     val context = LocalContext.current
     var jumpTarget by remember(viewModel.roomId) { mutableStateOf<ChatJumpTarget?>(null) }
@@ -126,6 +135,8 @@ fun ChatRoute(
         onStopRecording,
         onCancelRecording,
         onShareRoom,
+        onVoiceCall,
+        onVideoCall,
     ) {
         chatUiCallbacks(
             viewModel = viewModel,

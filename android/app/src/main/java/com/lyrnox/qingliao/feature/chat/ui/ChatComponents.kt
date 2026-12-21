@@ -287,9 +287,6 @@ private fun ChatNormalTopRow(
         IconButton(onClick = onVideoCall) {
             Icon(ChatIcons.Video, contentDescription = "视频通话", tint = palette.topBarContent)
         }
-        IconButton(onClick = onSearchClick) {
-            Icon(ChatIcons.Search, contentDescription = "搜索消息", tint = palette.topBarContent)
-        }
         Box {
             IconButton(onClick = { menuOpen = true }) {
                 Icon(ChatIcons.More, contentDescription = "更多操作", tint = palette.topBarContent)

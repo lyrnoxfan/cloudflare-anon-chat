@@ -193,10 +193,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun createRoom(name: String, password: String, done: (String?) -> Unit) {
+    fun createRoom(name: String, password: String, customRoomId: String? = null, done: (String?) -> Unit) {
         viewModelScope.launch {
             try {
-                val r = api.createRoom(name, password)
+                val r = api.createRoom(name, password, customRoomId)
                 store.touchRoom(r.id, r.name.ifBlank { name }, password)
                 refresh(); openChat(Conversation(r.id, r.name.ifBlank { name }, "room", password = password))
                 done(null)

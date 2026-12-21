@@ -99,7 +99,7 @@ fun HomeDialogHost(
     dialog: HomeDialog?,
     onDismiss: () -> Unit,
     onOpenConversation: (String) -> Unit,
-    submitCreateRoom: ((String, String, (String?, String?) -> Unit) -> Unit)? = null,
+    submitCreateRoom: ((String, String, String, (String?, String?) -> Unit) -> Unit)? = null,
     submitJoinRoom: ((String, String, (String?, String?) -> Unit) -> Unit)? = null,
     submitAddFriend: ((String, (String?) -> Unit) -> Unit)? = null,
     loadMyFriendCode: ((onDone: (String?, String?) -> Unit) -> Unit)? = null,
@@ -268,13 +268,15 @@ fun JoinRoomDialogContent(
 fun CreateRoomDialog(
     onDismiss: () -> Unit,
     onCreated: (roomId: String) -> Unit,
-    submit: (name: String, password: String, onDone: (roomId: String?, error: String?) -> Unit) -> Unit,
+    submit: (name: String, password: String, customRoomId: String, onDone: (roomId: String?, error: String?) -> Unit) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     var name by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var customRoomId by remember { mutableStateOf("") }
     var nameError by remember { mutableStateOf<String?>(null) }
     var passwordError by remember { mutableStateOf<String?>(null) }
+    var roomIdError by remember { mutableStateOf<String?>(null) }
     var submitError by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
 
@@ -282,10 +284,16 @@ fun CreateRoomDialog(
         if (busy) return
         nameError = validateRoomName(name)
         passwordError = validateNewPassword(password)
+        roomIdError = when {
+            customRoomId.isBlank() -> null
+            !customRoomId.trim().matches(Regex("[A-Za-z0-9-]{3,24}")) -> "房间号为 3–24 位字母、数字或连字符"
+            customRoomId.trim().equals("lobby", ignoreCase = true) -> "该房间号不可用"
+            else -> null
+        }
         submitError = null
-        if (nameError != null || passwordError != null) return
+        if (nameError != null || passwordError != null || roomIdError != null) return
         busy = true
-        submit(name.trim(), password) { createdRoomId, error ->
+        submit(name.trim(), password, customRoomId.trim()) { createdRoomId, error ->
             busy = false
             if (error == null) onCreated(createdRoomId ?: name.trim()) else submitError = error.ifBlank { "创建房间失败" }
         }
@@ -305,6 +313,23 @@ fun CreateRoomDialog(
                     enabled = !busy,
                     isError = nameError != null,
                     supportingText = nameError?.let { { Text(it) } },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.outlineVariant,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = customRoomId,
+                    onValueChange = { customRoomId = it.filter { c -> c.isLetterOrDigit() || c == '-' }.take(24); roomIdError = null; submitError = null },
+                    label = { Text("自定义房间号（可选）") },
+                    placeholder = { Text("例如：zhoumo-2026；留空随机生成") },
+                    singleLine = true,
+                    enabled = !busy,
+                    isError = roomIdError != null,
+                    supportingText = { Text(roomIdError ?: "3–24 位字母、数字或连字符，全局唯一") },
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colors.primary,

@@ -16,7 +16,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.lyrnox.qingliao.core.ui.UserAvatar
-import com.lyrnox.qingliao.data.LocalAccountRepository
+import com.lyrnox.qingliao.data.AccountRepository
+import com.lyrnox.qingliao.core.network.ApiErrorMessages
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import java.io.File
 import java.io.FileOutputStream
 import kotlinx.coroutines.Dispatchers
@@ -147,7 +152,7 @@ fun SettingsPane(onOpenConversation: (String) -> Unit) {
     if (showAccountDialog) {
         AccountPasswordDialog(
             account = container.accountRepository,
-            currentCookie = { container.api.exportSessionCookie() },
+            nickname = state.nickname,
             onDismiss = { showAccountDialog = false },
         )
     }
@@ -155,41 +160,85 @@ fun SettingsPane(onOpenConversation: (String) -> Unit) {
 
 @Composable
 private fun AccountPasswordDialog(
-    account: LocalAccountRepository,
-    currentCookie: () -> String?,
+    account: AccountRepository,
+    nickname: String,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val hasAccount = remember { account.hasAccount() }
     var username by remember { mutableStateOf(account.username()) }
-    var password by remember { mutableStateOf("") }
-    var hasAccount by remember { mutableStateOf(account.hasAccount()) }
+    var currentPassword by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var newPasswordConfirm by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
     AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("账号与密码") },
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(if (hasAccount) "修改密码" else "创建轻聊账号") },
         text = {
             Column(Modifier.fillMaxWidth()) {
                 Text(
-                    "账号仅保存在本机，用于欢迎页用账号密码登录；密码只保存加盐哈希，不保存明文。",
+                    if (hasAccount) "账号 @$username 已绑定当前账号；密码保存在服务端（加盐哈希）。"
+                    else "创建后可用账号密码在任意设备登录；账号数据保存在服务端，密码只保存加盐哈希。",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it; error = null },
-                    label = { Text("账号（3–24 位字母/数字/_.-）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it; error = null },
-                    label = { Text(if (hasAccount) "新密码（至少 6 位）" else "密码（至少 6 位）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                if (!hasAccount) {
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = { username = it; error = null },
+                        label = { Text("账号（3–24 位字母/数字/_.-）") },
+                        singleLine = true,
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = newPassword,
+                        onValueChange = { newPassword = it; error = null },
+                        label = { Text("密码（至少 6 位）") },
+                        singleLine = true,
+                        enabled = !busy,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = currentPassword,
+                        onValueChange = { currentPassword = it; error = null },
+                        label = { Text("当前密码") },
+                        singleLine = true,
+                        enabled = !busy,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = newPassword,
+                        onValueChange = { newPassword = it; error = null },
+                        label = { Text("新密码（至少 6 位）") },
+                        singleLine = true,
+                        enabled = !busy,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = newPasswordConfirm,
+                        onValueChange = { newPasswordConfirm = it; error = null },
+                        label = { Text("确认新密码") },
+                        singleLine = true,
+                        enabled = !busy,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 error?.let {
                     Spacer(Modifier.height(6.dp))
                     Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
@@ -197,30 +246,57 @@ private fun AccountPasswordDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                val result = account.setAccount(username, password)
-                result.fold(
-                    onSuccess = {
-                        account.updateSessionCookie(currentCookie())
-                        android.widget.Toast.makeText(context, "账号密码已设置", android.widget.Toast.LENGTH_SHORT).show()
-                        onDismiss()
-                    },
-                    onFailure = { error = it.message ?: "保存失败" },
-                )
-            }) { Text("保存") }
+            TextButton(
+                enabled = !busy,
+                onClick = {
+                    if (busy) return@TextButton
+                    if (hasAccount) {
+                        when {
+                            currentPassword.isEmpty() -> error = "请填写当前密码"
+                            newPassword.length < 6 -> error = "新密码至少 6 位"
+                            newPassword != newPasswordConfirm -> error = "两次输入的新密码不一致"
+                            else -> {
+                                busy = true
+                                scope.launch {
+                                    account.changePassword(currentPassword, newPassword).fold(
+                                        onSuccess = {
+                                            busy = false
+                                            android.widget.Toast.makeText(context, "密码已修改", android.widget.Toast.LENGTH_SHORT).show()
+                                            onDismiss()
+                                        },
+                                        onFailure = { e ->
+                                            busy = false
+                                            error = if (e is IllegalArgumentException) e.message else ApiErrorMessages.userMessage(e)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        val validation = account.validate(username, newPassword)
+                        if (validation != null) {
+                            error = validation
+                        } else {
+                            busy = true
+                            scope.launch {
+                                account.register(username, newPassword, nickname.ifBlank { username }).fold(
+                                    onSuccess = {
+                                        busy = false
+                                        android.widget.Toast.makeText(context, "账号已创建", android.widget.Toast.LENGTH_SHORT).show()
+                                        onDismiss()
+                                    },
+                                    onFailure = { e ->
+                                        busy = false
+                                        error = if (e is IllegalArgumentException) e.message else ApiErrorMessages.userMessage(e)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                },
+            ) { Text(if (busy) "请稍候…" else if (hasAccount) "修改密码" else "创建账号") }
         },
-        dismissButton = {
-            Row {
-                if (hasAccount) {
-                    TextButton(onClick = {
-                        account.clearAccount()
-                        android.widget.Toast.makeText(context, "已移除本机账号", android.widget.Toast.LENGTH_SHORT).show()
-                        onDismiss()
-                    }) { Text("移除账号", color = MaterialTheme.colorScheme.error) }
-                }
-                TextButton(onClick = onDismiss) { Text("取消") }
-            }
-        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") } },
     )
 }
 
@@ -316,6 +392,19 @@ private fun SettingsContent(
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                         .testTag("settings_copy_id"),
                 )
+                Spacer(Modifier.height(4.dp))
+                Surface(
+                    onClick = onOpenAccount,
+                    shape = RoundedCornerShape(10.dp),
+                    color = colors.surfaceContainerHigh,
+                    contentColor = colors.onSurfaceVariant,
+                ) {
+                    Text(
+                        text = if (accountLabel == "未设置") "设置账号密码" else "账号 @$accountLabel",
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
             }
         }
 

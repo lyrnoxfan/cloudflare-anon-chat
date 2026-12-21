@@ -47,22 +47,26 @@ interface MessageDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(list: List<MessageEntity>)
 
+    @Query("SELECT id FROM messages WHERE roomId = :roomId AND deleted = 1")
+    suspend fun deletedIds(roomId: String): List<String>
+
     /**
      * 按 (roomId, id) upsert；deleted 单调：库中已删除的记录不会被改回未删除，
-     * 删除态的 text/filename/mime 保持空串。
+     * 删除态的 text/filename/mime 保持空串。先一次性读取已删除 id，避免每条消息额外查询。
      */
     @Transaction
     suspend fun upsertAllPreservingDeleted(items: List<MessageEntity>) {
-        for (item in items) {
-            val existing = getById(item.roomId, item.id)
-            val deleted = existing?.deleted == true || item.deleted
-            val merged = if (deleted) {
+        if (items.isEmpty()) return
+        val roomId = items.first().roomId
+        val deletedIds = deletedIds(roomId).toHashSet()
+        val merged = items.map { item ->
+            if (item.deleted || item.id in deletedIds) {
                 item.copy(deleted = true, text = "", filename = "", mime = "")
             } else {
                 item
             }
-            upsert(merged)
         }
+        upsertAll(merged)
     }
 
     @Query("UPDATE messages SET deleted = 1, text = '', filename = '', mime = '' WHERE roomId = :roomId AND id = :id")

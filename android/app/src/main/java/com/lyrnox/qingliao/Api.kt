@@ -61,8 +61,9 @@ class QingliaoApi(context: Context) {
         SessionInfo(s.id, s.nickname)
     }
 
-    suspend fun createRoom(name: String, password: String): RoomInfo = legacy {
-        val r = coreApi.createRoom(name, password)
+    suspend fun createRoom(name: String, password: String, customRoomId: String? = null): RoomInfo = legacy {
+        val r = if (customRoomId.isNullOrBlank()) coreApi.createRoom(name, password)
+        else coreApi.createRoomWithId(name, password, customRoomId.trim())
         RoomInfo(r.id, r.name, r.kind)
     }
 

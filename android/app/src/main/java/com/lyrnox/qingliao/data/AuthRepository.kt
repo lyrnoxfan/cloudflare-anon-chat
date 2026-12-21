@@ -29,7 +29,6 @@ class AuthRepository(
     private val prefs: AppPreferences,
     private val scope: CoroutineScope,
     private val storageGate: StorageGate? = null,
-    private val onSessionSaved: (() -> Unit)? = null,
 ) {
     private val _authState = MutableStateFlow<AuthState>(AuthState.Restoring)
     val authState: StateFlow<AuthState> = _authState.asStateFlow()
@@ -88,6 +87,7 @@ class AuthRepository(
                 val nickname = session.nickname.ifBlank { savedNickname }
                 prefs.setNickname(nickname)
                 prefs.setIdentity(session.id)
+                prefs.setAccountUsername(session.account.orEmpty())
                 prefs.markSignedIn()
                 _authState.value = AuthState.SignedIn(SessionProfile(session.id, nickname))
                 return
@@ -99,6 +99,7 @@ class AuthRepository(
                 val nickname = renewed.nickname.ifBlank { savedNickname }
                 prefs.setNickname(nickname)
                 prefs.setIdentity(renewed.id)
+                prefs.setAccountUsername(renewed.account.orEmpty())
                 prefs.markSignedIn()
                 _authState.value = AuthState.SignedIn(SessionProfile(renewed.id, nickname))
             } catch (e: CancellationException) {
@@ -127,40 +128,7 @@ class AuthRepository(
             _authState.value = AuthState.SigningIn
             try {
                 val session = api.createSession(normalized)
-                val profile = saveSignedIn(session.id, session.nickname.ifBlank { normalized })
-                _authState.value = AuthState.SignedIn(profile)
-                Result.success(profile)
-            } catch (e: CancellationException) {
-                _authState.value = previous
-                throw e
-            } catch (e: Throwable) {
-                _authState.value = when {
-                    previous is AuthState.SignedIn -> previous
-                    else -> AuthState.SignedOut(prefillNickname = normalized)
-                }
-                Result.failure(e)
-            }
-        }
-    }
-
-    /** 本机账号登录：优先恢复绑定的匿名会话，会话失效时才创建新会话。 */
-    suspend fun signInWithRestoredSession(nickname: String): Result<SessionProfile> {
-        val normalized = normalizeNickname(nickname)
-        val validation = validateNickname(normalized)
-        if (validation != null) return Result.failure(IllegalArgumentException(validation))
-        return mutex.withLock {
-            val previous = _authState.value
-            _authState.value = AuthState.SigningIn
-            try {
-                val restored = try {
-                    api.getSession()
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Throwable) {
-                    null
-                }
-                val session = restored ?: api.createSession(normalized)
-                val profile = saveSignedIn(session.id, session.nickname.ifBlank { normalized })
+                val profile = saveSignedIn(session.id, session.nickname.ifBlank { normalized }, session.account)
                 _authState.value = AuthState.SignedIn(profile)
                 Result.success(profile)
             } catch (e: CancellationException) {
@@ -184,7 +152,7 @@ class AuthRepository(
             val previous = _authState.value
             try {
                 val session = api.createSession(normalized)
-                val profile = saveSignedIn(session.id, session.nickname.ifBlank { normalized })
+                val profile = saveSignedIn(session.id, session.nickname.ifBlank { normalized }, session.account)
                 _authState.value = AuthState.SignedIn(profile)
                 Result.success(profile)
             } catch (e: CancellationException) {
@@ -193,6 +161,57 @@ class AuthRepository(
                 _authState.value = previous
                 Result.failure(e)
             }
+        }
+    }
+
+    suspend fun registerAccount(username: String, password: String, nickname: String): Result<SessionProfile> {
+        val normalized = normalizeNickname(nickname)
+        validateNickname(normalized)?.let { return Result.failure(IllegalArgumentException(it)) }
+        return mutex.withLock {
+            val previous = _authState.value
+            _authState.value = AuthState.SigningIn
+            try {
+                val session = api.registerAccount(username.trim().lowercase(), password, normalized)
+                val profile = saveSignedIn(session.id, session.nickname.ifBlank { normalized }, session.account)
+                _authState.value = AuthState.SignedIn(profile)
+                Result.success(profile)
+            } catch (e: CancellationException) {
+                _authState.value = previous
+                throw e
+            } catch (e: Throwable) {
+                _authState.value = previous
+                Result.failure(e)
+            }
+        }
+    }
+
+    suspend fun loginAccount(username: String, password: String): Result<SessionProfile> {
+        return mutex.withLock {
+            val previous = _authState.value
+            _authState.value = AuthState.SigningIn
+            try {
+                val session = api.loginAccount(username.trim().lowercase(), password)
+                val profile = saveSignedIn(session.id, session.nickname, session.account)
+                _authState.value = AuthState.SignedIn(profile)
+                Result.success(profile)
+            } catch (e: CancellationException) {
+                _authState.value = previous
+                throw e
+            } catch (e: Throwable) {
+                _authState.value = previous
+                Result.failure(e)
+            }
+        }
+    }
+
+    suspend fun changePassword(current: String, next: String): Result<Unit> {
+        return try {
+            api.changePassword(current, next)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
         }
     }
 
@@ -217,11 +236,11 @@ class AuthRepository(
         }
     }
 
-    private fun saveSignedIn(id: String, nickname: String): SessionProfile {
+    private fun saveSignedIn(id: String, nickname: String, account: String? = null): SessionProfile {
         prefs.setNickname(nickname)
         prefs.setIdentity(id)
+        prefs.setAccountUsername(account.orEmpty())
         prefs.markSignedIn()
-        runCatching { onSessionSaved?.invoke() }
         return SessionProfile(id, nickname)
     }
 

@@ -88,10 +88,12 @@ object ApiParser {
     fun parseSession(o: JSONObject): ApiSession {
         val id = rawString(o, "id")
         if (id.isBlank()) throw parseError()
+        val account = o.optJSONObject("account")?.optString("username")?.takeIf { it.isNotBlank() }
         return ApiSession(
             id = id,
             nickname = rawString(o, "nickname"),
             expires = rawLong(o, "expires"),
+            account = account,
         )
     }
 

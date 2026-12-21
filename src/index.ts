@@ -1,5 +1,5 @@
 import {AwsClient} from 'aws4fetch';
-import {Env,Session,LIMITS,Fault,need,id,now,text,cid,json,body,session,roomAuth,rate,origin,sha,password,equal,signed,capability,verifyCap,mediaKind,publicMessage,normalizeNickname} from './shared';
+import {Env,Session,LIMITS,Fault,need,id,now,text,cid,json,body,session,roomAuth,rate,origin,sha,password,equal,signed,capability,verifyCap,mediaKind,publicMessage,normalizeNickname,normalizeUsername,friendCode} from './shared';
 import {relayServers,liveRelayReady} from './live';
 export {ChatRoom} from './room';
 export class Guard {
@@ -21,6 +21,23 @@ export async function sweep(env:Env){
  await env.DB.prepare('DELETE FROM call_participants WHERE call_id IN (SELECT id FROM calls WHERE ended IS NOT NULL AND ended<?)').bind(callCutoff).run();
  await env.DB.prepare('DELETE FROM calls WHERE ended IS NOT NULL AND ended<?').bind(callCutoff).run();
 }
+const USERNAME_RE=/^[a-z0-9_.-]{3,24}$/;
+function authCookie(url:URL,token:string){
+  const secure=url.protocol==='https:'?'; Secure':'';
+  return `chat=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800${secure}`
+}
+function validCredentials(username:string,password:string){
+  need(USERNAME_RE.test(username),400,'账号需为 3–24 位字母、数字、下划线、点或连字符');
+  need(password.length>=6&&password.length<=64,400,'密码长度需为 6–64 位');
+}
+async function optionalSession(req:Request,env:Env):Promise<Session|null>{
+  try{return await session(req,env)}catch{return null}
+}
+async function sessionPayload(env:Env,s:Session){
+  let account:any=null;
+  if(s.user_id){account=await env.DB.prepare('SELECT username FROM accounts WHERE id=?').bind(s.user_id).first<any>()}
+  return {...s,account:account?{username:account.username}:null,limits:LIMITS,sfu:!!(env.SFU_APP_ID&&env.SFU_APP_SECRET)}
+}
 export default {
  async scheduled(_e:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil(sweep(env))},
  async fetch(req:Request,env:Env):Promise<Response>{try{
@@ -31,18 +48,112 @@ export default {
    const ip=req.headers.get('cf-connecting-ip')||'local';
    if(p==='/api/session'&&req.method==='POST'){
      await rate(env,'session:'+ip,30,3600000);const b=await body(req);const nickname=normalizeNickname(text(b.nickname,LIMITS.nickname));need(nickname.length>=1,400,'昵称不能为空');let s:Session|null=null;try{s=await session(req,env)}catch{}
-     if(s){await env.DB.prepare('UPDATE anonymous_sessions SET nickname=? WHERE id=?').bind(nickname,s.id).run();return json({...s,nickname,limits:LIMITS,sfu:!!(env.SFU_APP_ID&&env.SFU_APP_SECRET)})}
+     if(s){await env.DB.prepare('UPDATE anonymous_sessions SET nickname=? WHERE id=?').bind(nickname,s.id).run();if(s.user_id)await env.DB.prepare('UPDATE accounts SET nickname=? WHERE id=?').bind(nickname,s.user_id).run();return json(await sessionPayload(env,{...s,nickname}))}
      const token=id()+id();s={id:id(),nickname,expires:now()+LIMITS.sessionMs};await env.DB.prepare('INSERT INTO anonymous_sessions(id,token_hash,nickname,created,expires) VALUES(?,?,?,?,?)').bind(s.id,await sha(token),nickname,now(),s.expires).run();
-     const secure=url.protocol==='https:'?'; Secure':'';need(secure||env.DEV_LOCAL==='true',503,'生产环境必须使用 HTTPS');return json({...s,limits:LIMITS,sfu:!!(env.SFU_APP_ID&&env.SFU_APP_SECRET)},200,{'Set-Cookie':`chat=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800${secure}`})
+     const secure=url.protocol==='https:'?'; Secure':'';need(secure||env.DEV_LOCAL==='true',503,'生产环境必须使用 HTTPS');return json(await sessionPayload(env,s),200,{'Set-Cookie':`chat=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800${secure}`})
+   }
+   if(p==='/api/auth/register'&&req.method==='POST'){
+     await rate(env,'auth:ip:'+ip,20,3600000);
+     const b=await body(req),username=normalizeUsername(text(b.username,24,3)),pw=text(b.password,64,6),nickname=normalizeNickname(text(b.nickname,LIMITS.nickname));
+     validCredentials(username,pw);
+     const exists=await env.DB.prepare('SELECT id FROM accounts WHERE username=?').bind(username).first<any>();
+     need(!exists,409,'账号已存在，请直接登录');
+     const salt=id(),hash=await password(pw,salt,100000),uid=id();
+     await env.DB.prepare('INSERT INTO accounts(id,username,nickname,password_hash,salt,iterations,created) VALUES(?,?,?,?,?,?,?)').bind(uid,username,nickname,hash,salt,100000,now()).run();
+     let s=await optionalSession(req,env),token='';
+     if(s){
+       await env.DB.prepare('UPDATE anonymous_sessions SET user_id=?,nickname=? WHERE id=?').bind(uid,nickname,s.id).run();
+       await env.DB.prepare('UPDATE rooms SET owner_user=? WHERE owner_session=? AND owner_user IS NULL').bind(uid,s.id).run();
+       s={...s,user_id:uid,nickname};
+     }else{
+       token=id()+id();s={id:id(),nickname,expires:now()+LIMITS.sessionMs,user_id:uid};
+       await env.DB.prepare('INSERT INTO anonymous_sessions(id,token_hash,nickname,created,expires,user_id) VALUES(?,?,?,?,?,?)').bind(s.id,await sha(token),nickname,now(),s.expires,uid).run();
+     }
+     const headers:Record<string,string>={};
+     if(token)headers['Set-Cookie']=authCookie(url,token);
+     return json(await sessionPayload(env,s),200,headers);
+   }
+   if(p==='/api/auth/login'&&req.method==='POST'){
+     await rate(env,'auth:ip:'+ip,40,600000);
+     const b=await body(req),username=normalizeUsername(text(b.username,24,3)),pw=text(b.password,64,6);
+     validCredentials(username,pw);
+     await rate(env,'auth:u:'+username,20,600000);
+     const a=await env.DB.prepare('SELECT * FROM accounts WHERE username=?').bind(username).first<any>();
+     need(a&&equal(await password(pw,a.salt,a.iterations),a.password_hash),401,'账号或密码不正确');
+     let s=await env.DB.prepare('SELECT id,nickname,expires,user_id FROM anonymous_sessions WHERE user_id=? AND expires>? ORDER BY created DESC LIMIT 1').bind(a.id,now()).first<Session>();
+     const token=id()+id();
+     if(s){
+       const expires=now()+LIMITS.sessionMs;
+       await env.DB.prepare('UPDATE anonymous_sessions SET token_hash=?,nickname=?,expires=? WHERE id=?').bind(await sha(token),a.nickname,expires,s.id).run();
+       s={...s,nickname:a.nickname,expires,user_id:a.id};
+     }else{
+       s={id:id(),nickname:a.nickname,expires:now()+LIMITS.sessionMs,user_id:a.id};
+       await env.DB.prepare('INSERT INTO anonymous_sessions(id,token_hash,nickname,created,expires,user_id) VALUES(?,?,?,?,?,?)').bind(s.id,await sha(token),a.nickname,now(),s.expires,a.id).run();
+     }
+     return json(await sessionPayload(env,s),200,{'Set-Cookie':authCookie(url,token)});
    }
    const s=await session(req,env);
-   if(p==='/api/session'&&req.method==='GET')return json({...s,limits:LIMITS,sfu:!!(env.SFU_APP_ID&&env.SFU_APP_SECRET)});
+   if(p==='/api/session'&&req.method==='GET')return json(await sessionPayload(env,s));
+   if(p==='/api/auth/me'&&req.method==='GET')return json(await sessionPayload(env,s));
+   if(p==='/api/auth/password'&&req.method==='POST'){
+     need(s.user_id,401,'请先登录账号');
+     const b=await body(req),current=text(b.current,64,6),next=text(b.next,64,6);
+     need(next.length>=6&&next.length<=64,400,'新密码长度需为 6–64 位');
+     const a=await env.DB.prepare('SELECT * FROM accounts WHERE id=?').bind(s.user_id).first<any>();need(a,401,'账号不存在');
+     need(equal(await password(current,a.salt,a.iterations),a.password_hash),403,'当前密码不正确');
+     const salt=id(),hash=await password(next,salt,100000);
+     await env.DB.prepare('UPDATE accounts SET password_hash=?,salt=?,iterations=100000 WHERE id=?').bind(hash,salt,a.id).run();
+     return json({ok:true});
+   }
+   if(p==='/api/friend-code'&&req.method==='POST'){
+     await rate(env,'friend:'+s.id,60,3600000);
+     let room:any=null;
+     if(s.user_id){
+       room=await env.DB.prepare("SELECT * FROM rooms WHERE owner_user=? AND kind='private' AND friend_code IS NOT NULL AND status='active' ORDER BY created DESC LIMIT 1").bind(s.user_id).first<any>();
+     }else{
+       room=await env.DB.prepare("SELECT * FROM rooms WHERE owner_session=? AND kind='private' AND friend_code IS NOT NULL AND status='active' ORDER BY created DESC LIMIT 1").bind(s.id).first<any>();
+     }
+     if(!room){
+       const name=text(`${s.nickname} 的好友房`,LIMITS.roomName);
+       const pw=id().replace(/-/g,'').slice(0,20),salt=id(),hash=await password(pw,salt,100000),uid=s.user_id||null;
+       for(let attempt=0;attempt<8;attempt++){
+         const n=crypto.getRandomValues(new Uint32Array(2));const rid=String(1000000000+Number(((BigInt(n[0])<<32n)|BigInt(n[1]))%9000000000n));
+         const code=friendCode(rid,s.nickname,pw);
+         try{
+           await env.DB.batch([
+             env.DB.prepare("INSERT INTO rooms(id,name,kind,password_hash,salt,iterations,created,owner_session,owner_user,friend_code) VALUES(?,?,'private',?,?,?,?,?,?,?)").bind(rid,name,hash,salt,100000,now(),s.id,uid,code),
+             env.DB.prepare('INSERT INTO room_sessions(room_id,session_id,expires) VALUES(?,?,?) ON CONFLICT(room_id,session_id) DO UPDATE SET expires=excluded.expires').bind(rid,s.id,now()+LIMITS.grantMs),
+           ]);
+           room={id:rid,name,friend_code:code};break;
+         }catch(e){if(!/UNIQUE constraint failed: rooms\.id/i.test(String(e)))throw e}
+       }
+       need(room,503,'暂时无法创建好友房，请稍后重试');
+     }else{
+       await env.DB.prepare('INSERT INTO room_sessions(room_id,session_id,expires) VALUES(?,?,?) ON CONFLICT(room_id,session_id) DO UPDATE SET expires=excluded.expires').bind(room.id,s.id,now()+LIMITS.grantMs).run();
+     }
+     return json({roomId:room.id,name:room.name,code:room.friend_code});
+   }
    if(p==='/api/rooms'&&req.method==='POST'){
-     await rate(env,'create:ip:'+ip,5,3600000);await rate(env,'create:s:'+s.id,5,3600000);const b=await body(req);const name=text(b.name,LIMITS.roomName),pw=text(b.password,LIMITS.passwordMax,LIMITS.passwordMin),salt=id(),hash=await password(pw,salt);need(pw.length>=8,400,'房间口令至少 8 个字符');
+     await rate(env,'create:ip:'+ip,30,3600000);await rate(env,'create:s:'+s.id,30,3600000);const b=await body(req);const name=text(b.name,LIMITS.roomName),pw=text(b.password,LIMITS.passwordMax,LIMITS.passwordMin),salt=id(),hash=await password(pw,salt);need(pw.length>=8,400,'房间口令至少 8 个字符');
+     const customRaw=b.roomId??b.customId;
+     if(customRaw!==undefined&&customRaw!==null&&String(customRaw).trim()!==''){
+       const rid=text(String(customRaw).trim(),24,3);
+       need(/^[A-Za-z0-9-]{3,24}$/.test(rid),400,'房间号需为 3–24 位字母、数字或连字符');
+       need(rid.toLowerCase()!=='lobby',400,'该房间号不可用');
+       const exists=await env.DB.prepare('SELECT id FROM rooms WHERE id=?').bind(rid).first<any>();
+       need(!exists,409,'房间号已被占用，请换一个');
+       try{
+         await env.DB.batch([
+           env.DB.prepare("INSERT INTO rooms(id,name,kind,password_hash,salt,iterations,created,owner_session,owner_user) VALUES(?,?,'private',?,?,?,?,?,?)").bind(rid,name,hash,salt,100000,now(),s.id,s.user_id||null),
+           env.DB.prepare('INSERT INTO room_sessions(room_id,session_id,expires) VALUES(?,?,?)').bind(rid,s.id,now()+LIMITS.grantMs),
+         ]);
+         return json({id:rid,name,kind:'private'},201);
+       }catch(e){if(/UNIQUE constraint failed/i.test(String(e)))throw new Fault(409,'房间号已被占用，请换一个');throw e}
+     }
      // Private room IDs double as shareable numbers. Existing UUID room IDs remain valid.
      for(let attempt=0;attempt<8;attempt++){
        const n=crypto.getRandomValues(new Uint32Array(2));const room=String(1000000000+Number(((BigInt(n[0])<<32n)|BigInt(n[1]))%9000000000n));
-       try{await env.DB.batch([env.DB.prepare("INSERT INTO rooms(id,name,kind,password_hash,salt,iterations,created) VALUES(?,?,'private',?,?,?,?)").bind(room,name,hash,salt,100000,now()),env.DB.prepare('INSERT INTO room_sessions(room_id,session_id,expires) VALUES(?,?,?)').bind(room,s.id,now()+LIMITS.grantMs)]);return json({id:room,name,kind:'private'},201)}catch(e){if(!/UNIQUE constraint failed: rooms\.id/i.test(String(e)))throw e}
+       try{await env.DB.batch([env.DB.prepare("INSERT INTO rooms(id,name,kind,password_hash,salt,iterations,created,owner_session,owner_user) VALUES(?,?,'private',?,?,?,?,?,?)").bind(room,name,hash,salt,100000,now(),s.id,s.user_id||null),env.DB.prepare('INSERT INTO room_sessions(room_id,session_id,expires) VALUES(?,?,?)').bind(room,s.id,now()+LIMITS.grantMs)]);return json({id:room,name,kind:'private'},201)}catch(e){if(!/UNIQUE constraint failed: rooms\.id/i.test(String(e)))throw e}
      }
      throw new Fault(503,'暂时无法创建房间，请稍后重试');
    }

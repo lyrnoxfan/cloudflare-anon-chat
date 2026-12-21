@@ -78,7 +78,7 @@ val HomeTab.icon: QIconType
 
 /** 首页跨栏动作回调集合；未提供的入口自动隐藏或降级。 */
 data class HomeActions(
-    val submitCreateRoom: ((String, String, (String?, String?) -> Unit) -> Unit)? = null,
+    val submitCreateRoom: ((String, String, String, (String?, String?) -> Unit) -> Unit)? = null,
     val submitJoinRoom: ((String, String, (String?, String?) -> Unit) -> Unit)? = null,
     val submitAddFriend: ((String, (String?) -> Unit) -> Unit)? = null,
     val loadMyFriendCode: ((onDone: (String?, String?) -> Unit) -> Unit)? = null,

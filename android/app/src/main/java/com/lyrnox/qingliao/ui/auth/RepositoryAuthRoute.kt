@@ -13,9 +13,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -94,25 +99,26 @@ private fun AccountLoginDialog(
 ) {
     val account = container.accountRepository
     val scope = rememberCoroutineScope()
-    val hasAccount = remember { account.hasAccount() }
-    var username by remember { mutableStateOf(account.username()) }
+    val remembered = remember { account.username() }
+    var registerMode by remember { mutableStateOf(remembered.isBlank()) }
+    var username by remember { mutableStateOf(remembered) }
     var password by remember { mutableStateOf("") }
     var nickname by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(if (hasAccount) "账号密码登录" else "创建本机账号") },
+        title = { Text(if (registerMode) "注册轻聊账号" else "账号密码登录") },
         text = {
             Column(Modifier.fillMaxWidth()) {
                 Text(
-                    if (hasAccount) "使用本机保存的账号与密码登录，登录后继续使用原来的会话与聊天记录。"
-                    else "账号与密码保存在本机；密码只保存加盐哈希，不保存明文。注册后下次可直接用账号密码登录。",
+                    if (registerMode) "账号保存在服务端，换设备也能登录；密码只保存加盐哈希。"
+                    else "使用轻聊账号与密码登录，聊天记录与房间权限会保留。",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(10.dp))
-                if (!hasAccount) {
+                if (registerMode) {
                     OutlinedTextField(
                         value = nickname,
                         onValueChange = { nickname = it; error = null },
@@ -135,75 +141,55 @@ private fun AccountLoginDialog(
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it; error = null },
-                    label = { Text("密码（至少 6 位）") },
+                    label = { Text("密码") },
                     singleLine = true,
                     enabled = !busy,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 error?.let {
                     Spacer(Modifier.height(6.dp))
                     Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                 }
+                Spacer(Modifier.height(4.dp))
+                TextButton(
+                    enabled = !busy,
+                    onClick = { registerMode = !registerMode; error = null },
+                    contentPadding = PaddingValues(0.dp),
+                ) { Text(if (registerMode) "已有账号？去登录" else "没有账号？注册一个") }
             }
         },
         confirmButton = {
             TextButton(
                 enabled = !busy,
                 onClick = {
-                    if (hasAccount) {
-                        when {
-                            !account.verify(username, password) -> error = "账号或密码不正确"
-                            else -> {
-                                busy = true
-                                scope.launch {
-                                    val name = account.nickname().ifBlank { username.trim() }
-                                    container.api.restoreSessionCookie(account.sessionCookie())
-                                    container.authRepository.signInWithRestoredSession(name).fold(
-                                        onSuccess = { busy = false; onDismiss() },
-                                        onFailure = { e ->
-                                            busy = false
-                                            error = if (e is IllegalArgumentException) {
-                                                e.message ?: "登录失败"
-                                            } else ApiErrorMessages.userMessage(e)
-                                        },
-                                    )
-                                }
-                            }
-                        }
+                    val validation = if (registerMode) {
+                        account.validate(username, password) ?: if (nickname.trim().isEmpty()) "请填写昵称" else null
                     } else {
-                        val validation = account.validate(username, password)
-                            ?: if (nickname.trim().isEmpty()) "请填写昵称" else null
-                        if (validation != null) {
-                            error = validation
-                        } else {
-                            busy = true
-                            scope.launch {
-                                container.authRepository.signIn(nickname).fold(
-                                    onSuccess = {
-                                        account.setAccount(username, password).fold(
-                                            onSuccess = {
-                                                account.updateSessionCookie(container.api.exportSessionCookie())
-                                                busy = false
-                                                onDismiss()
-                                            },
-                                            onFailure = { e ->
-                                                busy = false
-                                                error = e.message ?: "保存账号失败"
-                                            },
-                                        )
-                                    },
-                                    onFailure = { e ->
-                                        busy = false
-                                        error = if (e is IllegalArgumentException) {
-                                            e.message ?: "注册失败"
-                                        } else ApiErrorMessages.userMessage(e)
-                                    },
-                                )
+                        if (username.trim().isEmpty()) "请填写账号" else if (password.isEmpty()) "请填写密码" else null
+                    }
+                    if (validation != null) {
+                        error = validation
+                    } else {
+                        busy = true
+                        scope.launch {
+                            val result = if (registerMode) {
+                                account.register(username, password, nickname)
+                            } else {
+                                account.login(username, password)
                             }
+                            result.fold(
+                                onSuccess = { busy = false; onDismiss() },
+                                onFailure = { e ->
+                                    busy = false
+                                    error = if (e is IllegalArgumentException) e.message ?: "操作失败" else ApiErrorMessages.userMessage(e)
+                                },
+                            )
                         }
                     }
                 },
-            ) { Text(if (busy) "请稍候…" else if (hasAccount) "登录" else "注册并进入") }
+            ) { Text(if (busy) "请稍候…" else if (registerMode) "注册并进入" else "登录") }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") } },
     )

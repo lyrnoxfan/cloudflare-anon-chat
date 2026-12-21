@@ -162,6 +162,53 @@ class ApiClient(
         return ApiParser.parseRoom(j)
     }
 
+    override suspend fun createRoomWithId(name: String, password: String, roomId: String): ApiRoom {
+        val j = executeJson(
+            "POST",
+            "/api/rooms",
+            JSONObject().put("name", name).put("password", password).put("roomId", roomId),
+        )
+        return ApiParser.parseRoom(j)
+    }
+
+    override suspend fun registerAccount(username: String, password: String, nickname: String): ApiSession {
+        val j = executeJson(
+            "POST",
+            "/api/auth/register",
+            JSONObject().put("username", username).put("password", password).put("nickname", nickname),
+            emitSessionExpired = false,
+        )
+        return ApiParser.parseSession(j)
+    }
+
+    override suspend fun loginAccount(username: String, password: String): ApiSession {
+        val j = executeJson(
+            "POST",
+            "/api/auth/login",
+            JSONObject().put("username", username).put("password", password),
+            emitSessionExpired = false,
+        )
+        return ApiParser.parseSession(j)
+    }
+
+    override suspend fun changePassword(current: String, next: String) {
+        executeJson(
+            "POST",
+            "/api/auth/password",
+            JSONObject().put("current", current).put("next", next),
+        )
+    }
+
+    override suspend fun friendCode(): ApiFriendCode {
+        val j = executeJson("POST", "/api/friend-code", JSONObject())
+        val roomId = j.optString("roomId", "")
+        val code = j.optString("code", "")
+        if (roomId.isBlank() || code.isBlank()) {
+            throw ApiException(0, ApiErrorMessages.PARSE_MESSAGE, ApiErrorKind.PARSE)
+        }
+        return ApiFriendCode(roomId = roomId, name = j.optString("name", ""), code = code)
+    }
+
     override suspend fun joinRoom(roomId: String, password: String): ApiRoom {
         val j = executeJson(
             "POST",

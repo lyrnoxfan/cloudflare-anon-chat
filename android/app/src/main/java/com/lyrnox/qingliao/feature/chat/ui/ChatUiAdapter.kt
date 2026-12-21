@@ -50,13 +50,14 @@ fun RuntimeChatUiState.toUiState(
     roomKind: String = "",
     recording: Boolean = false,
     recordSeconds: Int = 0,
+    precomputedMessages: List<ChatUiMessage>? = null,
 ): ChatUiState {
     val effectiveRoomKind = when {
         roomId == "lobby" -> "lobby"
         roomKind.isNotBlank() -> roomKind
         else -> "room"
     }
-    val uiMessages = messages.map { it.toUiMessage(fallbackRoomId = roomId) }
+    val uiMessages = precomputedMessages ?: messages.map { it.toUiMessage(fallbackRoomId = roomId) }
     val dividerId = if (hasUnreadDivider) firstUnreadMessageId else null
     val dividerCount = if (dividerId != null && firstUnreadIndex in uiMessages.indices) {
         uiMessages.size - firstUnreadIndex

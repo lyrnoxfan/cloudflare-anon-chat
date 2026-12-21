@@ -709,6 +709,7 @@ private fun RepositoryChatPane(
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startRecording() else Toast.makeText(context, "需要麦克风权限才能录音", Toast.LENGTH_SHORT).show()
     }
+    var showAttachMenu by remember { mutableStateOf(false) }
     val attachPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             scope.launch {
@@ -838,7 +839,7 @@ private fun RepositoryChatPane(
                 },
             )
         },
-        onAttachClick = { attachPicker.launch("*/*") },
+        onAttachClick = { showAttachMenu = true },
         onMicClick = {
             if (recording) {
                 finishRecording(false)
@@ -861,6 +862,33 @@ private fun RepositoryChatPane(
         recording = recording,
         recordSeconds = recordSeconds,
     )
+    }
+
+    if (showAttachMenu) {
+        AlertDialog(
+            onDismissRequest = { showAttachMenu = false },
+            title = { Text("发送内容") },
+            text = {
+                Column(Modifier.fillMaxWidth()) {
+                    listOf(
+                        "图片" to "image/*",
+                        "视频" to "video/*",
+                        "文件" to "*/*",
+                    ).forEach { (label, mime) ->
+                        TextButton(
+                            onClick = {
+                                showAttachMenu = false
+                                attachPicker.launch(mime)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(label) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAttachMenu = false }) { Text("取消") }
+            },
+        )
     }
 
     val invite = pendingCall
@@ -970,6 +998,10 @@ private fun ChatMediaContent(
             tint = tint,
             onClick = {},
         )
+        return
+    }
+    if (message.kind == "audio" && message.mime.isBlank() && message.size <= 0L) {
+        ChatMediaSlotCard(title = "语音消息", subtitle = "语音文件不可用", tint = tint, onClick = {})
         return
     }
     when (message.kind) {

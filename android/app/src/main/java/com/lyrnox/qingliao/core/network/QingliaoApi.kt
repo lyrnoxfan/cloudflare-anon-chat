@@ -12,6 +12,15 @@ interface QingliaoApi {
     suspend fun getSession(): ApiSession?
     suspend fun createSession(nickname: String): ApiSession
     suspend fun createRoom(name: String, password: String): ApiRoom
+    suspend fun createRoomWithId(name: String, password: String, roomId: String): ApiRoom = createRoom(name, password)
+    suspend fun registerAccount(username: String, password: String, nickname: String): ApiSession =
+        throw ApiException(0, "当前环境不支持账号注册", ApiErrorKind.BAD_REQUEST)
+    suspend fun loginAccount(username: String, password: String): ApiSession =
+        throw ApiException(0, "当前环境不支持账号登录", ApiErrorKind.BAD_REQUEST)
+    suspend fun changePassword(current: String, next: String): Unit =
+        throw ApiException(0, "当前环境不支持修改密码", ApiErrorKind.BAD_REQUEST)
+    suspend fun friendCode(): ApiFriendCode =
+        throw ApiException(0, "当前环境不支持好友码", ApiErrorKind.BAD_REQUEST)
     suspend fun joinRoom(roomId: String, password: String): ApiRoom
     suspend fun roomState(roomId: String): ApiRoom
     suspend fun history(roomId: String, before: String? = null): ApiHistoryPage

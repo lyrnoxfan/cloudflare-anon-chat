@@ -6,12 +6,19 @@ data class ApiSession(
     val id: String,
     val nickname: String,
     val expires: Long = 0L,
+    val account: String? = null,
 )
 
 data class ApiRoom(
     val id: String,
     val name: String,
     val kind: String = "private",
+)
+
+data class ApiFriendCode(
+    val roomId: String,
+    val name: String,
+    val code: String,
 )
 
 data class ApiMessage(

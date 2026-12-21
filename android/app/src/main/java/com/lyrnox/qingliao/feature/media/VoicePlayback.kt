@@ -1,6 +1,8 @@
 package com.lyrnox.qingliao.feature.media
 
 import android.media.MediaPlayer
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
@@ -25,7 +28,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.sp
@@ -42,6 +49,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.lang.ref.WeakReference
 
 enum class VoiceStatus { IDLE, LOADING, PLAYING, PAUSED, ERROR }
@@ -79,6 +87,7 @@ interface AudioPlaybackEngine {
 class MediaPlayerAudioEngine : AudioPlaybackEngine {
     private var player: MediaPlayer? = null
     private var prepared = false
+    private var tempFile: File? = null
 
     override var onCompletion: (() -> Unit)? = null
     override var onError: ((String?) -> Unit)? = null
@@ -90,9 +99,10 @@ class MediaPlayerAudioEngine : AudioPlaybackEngine {
     override suspend fun prepare(file: File) {
         if (!file.isFile || file.length() <= 0L) throw IllegalStateException("语音文件不存在")
         release()
+        val source = withCorrectExtension(file)
         val mp = MediaPlayer()
         try {
-            mp.setDataSource(file.absolutePath)
+            mp.setDataSource(source.absolutePath)
             mp.setOnCompletionListener { onCompletion?.invoke() }
             mp.setOnErrorListener { _, _, _ ->
                 onError?.invoke(null)
@@ -110,6 +120,43 @@ class MediaPlayerAudioEngine : AudioPlaybackEngine {
             player = null
             prepared = false
             throw t
+        }
+    }
+
+    /** MediaPlayer 在部分机型上依赖扩展名选择解码器；缓存文件无扩展名时复制为带扩展名的临时文件。 */
+    private fun withCorrectExtension(file: File): File {
+        val lower = file.name.lowercase()
+        if (lower.endsWith(".m4a") || lower.endsWith(".mp4") || lower.endsWith(".mp3") ||
+            lower.endsWith(".ogg") || lower.endsWith(".wav") || lower.endsWith(".webm") ||
+            lower.endsWith(".aac") || lower.endsWith(".opus")
+        ) return file
+        val header = ByteArray(16)
+        val read = try {
+            file.inputStream().use { it.read(header) }
+        } catch (_: Exception) {
+            0
+        }
+        val ext = when {
+            read >= 8 && String(header, 4, 4, Charsets.ISO_8859_1) == "ftyp" -> ".m4a"
+            read >= 4 && String(header, 0, 4, Charsets.ISO_8859_1) == "OggS" -> ".ogg"
+            read >= 4 && String(header, 0, 4, Charsets.ISO_8859_1) == "RIFF" -> ".wav"
+            read >= 4 && header[0] == 0x1A.toByte() && header[1] == 0x45.toByte() &&
+                header[2] == 0xDF.toByte() && header[3] == 0xA3.toByte() -> ".webm"
+            read >= 3 && String(header, 0, 3, Charsets.ISO_8859_1) == "ID3" -> ".mp3"
+            read >= 2 && (header[0].toInt() and 0xFF) == 0xFF &&
+                (header[1].toInt() and 0xE0) == 0xE0 -> ".mp3"
+            else -> ".m4a"
+        }
+        val target = File(file.parentFile, "${file.name}.play$ext")
+        try {
+            if (target.isFile && target.length() == file.length()) return target
+            file.inputStream().use { input ->
+                FileOutputStream(target).use { output -> input.copyTo(output, 32 * 1024) }
+            }
+            tempFile = target
+            return target
+        } catch (_: Exception) {
+            return file
         }
     }
 
@@ -131,6 +178,8 @@ class MediaPlayerAudioEngine : AudioPlaybackEngine {
         val wasPrepared = prepared
         player = null
         prepared = false
+        tempFile?.let { runCatching { it.delete() } }
+        tempFile = null
         if (mp == null) return
         clearListeners(mp)
         try {
@@ -152,6 +201,8 @@ class MediaPlayerAudioEngine : AudioPlaybackEngine {
         val wasPrepared = prepared
         player = null
         prepared = false
+        tempFile?.let { runCatching { it.delete() } }
+        tempFile = null
         if (mp == null) return
         clearListeners(mp)
         try {
@@ -512,60 +563,97 @@ fun VoiceMessageButton(
         playing -> "暂停语音"
         else -> "播放语音"
     }
+    val barSeed = messageId.hashCode()
+    val barCount = 27
 
-    Row(
+    Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .clickable(enabled = !loading) {
                 controller.toggle(roomId, messageId, hintMs)
             }
-            .padding(horizontal = 4.dp, vertical = 2.dp)
-            .heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Start,
+            .padding(end = 10.dp, top = 2.dp, bottom = 2.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .semantics { contentDescription = playLabel },
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = when {
-                    loading -> "…"
-                    playing -> "⏸"
-                    else -> "▶"
-                },
-                fontSize = 18.sp,
-                color = tint,
-            )
-        }
-        Column(Modifier.width(160.dp)) {
-            LinearProgressIndicator(
-                progress = { fraction },
-                modifier = Modifier.fillMaxWidth(),
-                color = tint,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = if (failed) {
-                    state.error ?: "语音加载失败"
-                } else {
-                    "${formatPlaybackTime(positionMs)} / ${formatPlaybackTime(durationMs)}"
-                },
-                fontSize = 12.sp,
-                color = if (failed) MaterialTheme.colorScheme.error else tint,
-            )
-        }
-        if (active) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .semantics { contentDescription = "停止语音" }
-                    .clickable { controller.stop() },
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(tint.copy(alpha = 0.16f))
+                    .semantics { contentDescription = playLabel },
                 contentAlignment = Alignment.Center,
             ) {
-                Text("■", fontSize = 14.sp, color = tint)
+                when {
+                    loading -> Text("…", fontSize = 18.sp, color = tint)
+                    playing -> {
+                        Canvas(Modifier.size(16.dp)) {
+                            val barW = size.width * 0.26f
+                            drawRoundRect(color = tint, topLeft = Offset(0f, 0f), size = Size(barW, size.height), cornerRadius = CornerRadius(barW / 2f))
+                            drawRoundRect(color = tint, topLeft = Offset(size.width - barW, 0f), size = Size(barW, size.height), cornerRadius = CornerRadius(barW / 2f))
+                        }
+                    }
+                    else -> {
+                        Canvas(Modifier.size(18.dp)) {
+                            val path = androidx.compose.ui.graphics.Path().apply {
+                                moveTo(size.width * 0.24f, size.height * 0.12f)
+                                lineTo(size.width * 0.86f, size.height * 0.5f)
+                                lineTo(size.width * 0.24f, size.height * 0.88f)
+                                close()
+                            }
+                            drawPath(path, tint)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Canvas(
+                    modifier = Modifier.fillMaxWidth().height(30.dp),
+                ) {
+                    val gap = size.width / (barCount * 2f - 1f)
+                    val barW = gap
+                    for (i in 0 until barCount) {
+                        val hash = (barSeed * 31 + i * 17) and 0x7fffffff
+                        val level = 0.28f + (hash % 72) / 100f
+                        val h = size.height * level
+                        val x = i * gap * 2f + gap / 2f
+                        val played = (i + 0.5f) / barCount <= fraction
+                        drawRoundRect(
+                            color = if (played) tint else tint.copy(alpha = 0.34f),
+                            topLeft = Offset(x, (size.height - h) / 2f),
+                            size = Size(barW, h),
+                            cornerRadius = CornerRadius(barW / 2f),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = when {
+                            failed -> state.error ?: "语音播放失败"
+                            active -> "${formatPlaybackTime(positionMs)} / ${formatPlaybackTime(durationMs)}"
+                            else -> formatPlaybackTime(durationMs)
+                        },
+                        fontSize = 11.sp,
+                        color = if (failed) MaterialTheme.colorScheme.error else tint.copy(alpha = 0.78f),
+                        maxLines = 1,
+                    )
+                    if (active && (playing || state.status == VoiceStatus.PAUSED)) {
+                        Text(
+                            text = "停止",
+                            fontSize = 11.sp,
+                            color = tint.copy(alpha = 0.78f),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { controller.stop() }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
+                    }
+                }
             }
         }
     }
