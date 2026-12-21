@@ -908,6 +908,11 @@ fun ChatScreen(vm: MainViewModel) {
                                 copyToClipboard(ctx, "轻聊房间", link)
                                 vm.toast(if (c.kind == "lobby") "大厅链接已复制" else "房间链接已复制，口令请另行告知对方")
                             })
+                            if (c.kind != "lobby") DropdownMenuItem(text = { Text("复制房号") }, onClick = {
+                                showMenu = false
+                                copyToClipboard(ctx, "轻聊房号", c.roomId)
+                                vm.toast("房号已复制：${c.roomId}")
+                            })
                             DropdownMenuItem(text = { Text("分享房间链接") }, onClick = {
                                 showMenu = false
                                 val link = if (c.kind == "lobby") "https://chat.lyrnox.com/" else "https://chat.lyrnox.com/?room=${c.roomId}"
