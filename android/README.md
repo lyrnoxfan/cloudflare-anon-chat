@@ -1,4 +1,4 @@
-# 轻聊 Android 1.2.5
+# 轻聊 Android 1.2.6
 
 轻聊的全新原生 Android 客户端：**Kotlin + Jetpack Compose (Material 3)**，单 Activity；不沿用旧 Java/JNI 实现，不是 WebView 壳。后端继续使用现有 Cloudflare Worker 接口，服务端代码不在本客户端仓库改动。
 

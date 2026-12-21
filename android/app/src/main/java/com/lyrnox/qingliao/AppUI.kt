@@ -620,6 +620,7 @@ fun ConversationRow(c: Conversation, onClick: () -> Unit, onLongClick: (() -> Un
 
 @Composable
 fun ConversationMenu(vm: MainViewModel, c: Conversation, onClose: () -> Unit) {
+    val ctx = LocalContext.current
     AlertDialog(
         onDismissRequest = onClose,
         confirmButton = {},
@@ -628,6 +629,11 @@ fun ConversationMenu(vm: MainViewModel, c: Conversation, onClose: () -> Unit) {
             Column(Modifier.fillMaxWidth()) {
                 MenuRow(if (c.pinned) "取消置顶" else "置顶会话") { vm.setPinned(c, !c.pinned); onClose() }
                 MenuRow(if (c.muted) "取消免打扰" else "消息免打扰") { vm.setMuted(c, !c.muted); onClose() }
+                if (c.password.isNotBlank()) MenuRow("复制房间口令") {
+                    copyToClipboard(ctx, "轻聊房间口令", c.password)
+                    vm.toast("房间口令已复制")
+                    onClose()
+                }
                 if (c.unread > 0) MenuRow("标为已读") { vm.markRead(c); onClose() }
                 else MenuRow("标为未读") { vm.markUnread(c); onClose() }
                 MenuRow(if (c.archived) "取消归档" else "归档会话") { vm.setArchived(c, !c.archived); onClose() }
