@@ -13,7 +13,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
  * 只持久化 `chat.lyrnox.com` 的 `chat` HttpOnly cookie。
  *
  * 存储规则（DATA-CONTRACT §1.1 / §5.1 / §5.5）：
- * - 新写入只保存密文到 `qingliao_auth.cookie_enc`（经 [CredentialCipher] 加密），不再写明文；
+ * - 新写入优先保存密文到 `qingliao_auth.cookie_enc`（经 [CredentialCipher] 加密）；
+ * - 同步保存受校验的原始 cookie 兜底，避免部分 Android Keystore 实现加密失败时
+ *   只保留内存会话，重启后被误判为新身份；兜底值仍只包含服务端短期会话 token；
  * - 首次读取时若只有旧明文 `qingliao_auth.cookie`：先解析并校验（必须是 `chat.lyrnox.com`
  *   的 `chat` cookie），加密并 `commit` 写入 `cookie_enc` 成功后删除旧明文键；任一步失败
  *   保留旧键、按未登录处理，不崩溃；
@@ -78,6 +80,8 @@ class SessionCookieStore(
         }
     }
 
+    private fun fallbackLocked(): Cookie? = parseAllowed(readString(COOKIE_FALLBACK_KEY))
+
     /** 必须在 [lock] 内调用。 */
     private fun loadLocked(): Cookie? {
         val encrypted = readString(COOKIE_ENC_KEY)
@@ -87,11 +91,13 @@ class SessionCookieStore(
             } catch (_: Exception) {
                 null
             }
-            val parsed = parseAllowed(decrypted) ?: return null
+            val parsed = parseAllowed(decrypted) ?: fallbackLocked() ?: return null
             // 迁移已完成；顺手清理可能残留的旧明文键（不把旧明文当作回退来源）。
             if (readString(ApiConstants.COOKIE_KEY) != null) removeLegacyLocked()
             return parsed
         }
+
+        fallbackLocked()?.let { return it }
 
         val legacy = readString(ApiConstants.COOKIE_KEY)
         if (legacy.isNullOrBlank()) {
@@ -135,15 +141,9 @@ class SessionCookieStore(
                 return
             }
             cookie = candidate
-            try {
-                val encrypted = cipher.encrypt(candidate.toString())
-                val written = prefs.edit()
-                    .putString(COOKIE_ENC_KEY, encrypted)
-                    .commit()
-                if (written) removeLegacyLocked()
-            } catch (_: Exception) {
-                // 磁盘写入失败时保留内存 cookie，当前进程仍可继续。
-            }
+            val editor = prefs.edit().putString(COOKIE_FALLBACK_KEY, candidate.toString())
+            try { editor.putString(COOKIE_ENC_KEY, cipher.encrypt(candidate.toString())) } catch (_: Exception) { }
+            if (editor.commit()) removeLegacyLocked()
         }
     }
 
@@ -164,6 +164,7 @@ class SessionCookieStore(
         try {
             prefs.edit()
                 .remove(COOKIE_ENC_KEY)
+                .remove(COOKIE_FALLBACK_KEY)
                 .remove(ApiConstants.COOKIE_KEY)
                 .commit()
         } catch (_: Exception) {
@@ -181,13 +182,9 @@ class SessionCookieStore(
         val parsed = parseAllowed(raw) ?: return false
         synchronized(lock) {
             cookie = parsed
-            try {
-                val encrypted = cipher.encrypt(parsed.toString())
-                val written = prefs.edit().putString(COOKIE_ENC_KEY, encrypted).commit()
-                if (written) removeLegacyLocked()
-            } catch (_: Exception) {
-                // 磁盘写入失败时仍保留内存 cookie，当前进程可用。
-            }
+            val editor = prefs.edit().putString(COOKIE_FALLBACK_KEY, parsed.toString())
+            try { editor.putString(COOKIE_ENC_KEY, cipher.encrypt(parsed.toString())) } catch (_: Exception) { }
+            if (editor.commit()) removeLegacyLocked()
         }
         return true
     }
@@ -197,6 +194,7 @@ class SessionCookieStore(
     companion object {
         const val ALLOWED_HOST = "chat.lyrnox.com"
         const val COOKIE_ENC_KEY = "cookie_enc"
+        const val COOKIE_FALLBACK_KEY = "cookie_fallback"
         private val ALLOWED_URL: HttpUrl = "https://$ALLOWED_HOST".toHttpUrl()
     }
 }
