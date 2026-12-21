@@ -465,6 +465,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (recording) stopRecordingAndSend() else startRecording()
     }
 
+    @Suppress("DEPRECATION")
     private fun startRecording() {
         val app = getApplication<Application>()
         val f = File(app.cacheDir, "voice-${System.currentTimeMillis()}.m4a")

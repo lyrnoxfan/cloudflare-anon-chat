@@ -16,6 +16,7 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
 import okio.source
+import java.io.File
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -146,6 +147,7 @@ class QingliaoApi(context: Context) {
         displayName: String? = null, mimeOverride: String? = null, duration: Double? = null
     ): ChatMessage = withContext(Dispatchers.IO) {
         val cr = appContext.contentResolver
+        val localFile = if (uri.scheme == "file") uri.path?.let { File(it) } else null
         var name = if (!displayName.isNullOrBlank()) displayName else "file"
         var size = -1L
         try {
@@ -158,11 +160,13 @@ class QingliaoApi(context: Context) {
                 }
             }
         } catch (_: Exception) {}
+        if (localFile != null && size <= 0) size = localFile.length()
         val mime = (mimeOverride ?: cr.getType(uri) ?: "application/octet-stream").take(100)
         if (name.length > 180) name = name.substring(0, 180)
         var bytes: ByteArray? = null
         if (size <= 0) {
-            bytes = cr.openInputStream(uri)?.use { it.readBytes() } ?: throw Exception("无法读取文件")
+            bytes = (if (localFile != null) localFile.inputStream().use { it.readBytes() }
+                     else cr.openInputStream(uri)?.use { it.readBytes() }) ?: throw Exception("无法读取文件")
             size = bytes.size.toLong()
         }
         if (size <= 0) throw Exception("文件为空")
@@ -182,6 +186,7 @@ class QingliaoApi(context: Context) {
             override fun contentLength(): Long = size
             override fun writeTo(sink: BufferedSink) {
                 if (data != null) sink.write(data)
+                else if (localFile != null) localFile.inputStream().source().use { sink.writeAll(it) }
                 else {
                     val input = cr.openInputStream(uri) ?: throw java.io.IOException("无法读取文件")
                     input.source().use { sink.writeAll(it) }
