@@ -13,7 +13,7 @@
 
 | 平台 | 获取方式 |
 | --- | --- |
-| Android | [Releases · android-v2.0.3](https://github.com/lyrnoxfan/qingliao-android/releases/tag/android-v2.0.3)（2.0 正式版，release 签名包） |
+| Android | [Releases · android-v2.0.4](https://github.com/lyrnoxfan/qingliao-android/releases/tag/android-v2.0.4)（2.0 正式版，release 签名包） |
 | Web | 直接访问 [chat.lyrnox.com](https://chat.lyrnox.com/) |
 
 Android 安装包同时附带 `apk-manifest.txt`、`signature.txt`、`SHA256SUMS.txt` 与 `source-commit.txt`，可用于校验版本、签名和源码来源。

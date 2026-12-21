@@ -2,7 +2,9 @@ package com.lyrnox.qingliao.feature.media
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import android.view.ViewGroup
+import com.lyrnox.qingliao.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -44,7 +46,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -137,6 +138,7 @@ class VideoPlaybackController(
 
         override fun onPlayerError(error: PlaybackException) {
             stopTicker()
+            Log.e(VIDEO_TAG, "player error ${error.errorCodeName}: ${error.message}", error)
             _state.value = _state.value.copy(
                 status = VideoStatus.ERROR,
                 error = "无法播放此视频，可保存到本地",
@@ -151,7 +153,7 @@ class VideoPlaybackController(
         val player = ExoPlayer.Builder(appContext).build()
         exo = player
         player.addListener(listener)
-        player.playWhenReady = false
+        player.playWhenReady = true
         player.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
         player.prepare()
     }
@@ -283,14 +285,14 @@ fun VideoPlayer(
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                // 查看器位于 Dialog 的独立窗口，默认 SurfaceView 无法合成会黑屏；
+                // 布局里固定 app:surface_type="texture_view"。
+                (android.view.LayoutInflater.from(ctx)
+                    .inflate(R.layout.view_qingliao_video_player, null) as PlayerView).apply {
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    setShutterBackgroundColor(android.graphics.Color.BLACK)
                 }
             },
             update = { view ->
@@ -406,3 +408,5 @@ private fun VideoControls(
         )
     }
 }
+
+private const val VIDEO_TAG = "QingliaoVideo"
