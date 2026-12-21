@@ -75,7 +75,7 @@ data class VideoPlaybackState(
 }
 
 /**
- * 视频基础播放控制器（Media3 ExoPlayer）：不自动播放、播放/暂停、进度/seek、错误提示、退出释放。
+ * 视频基础播放控制器：自动播放、播放/暂停、进度/seek、错误提示、退出释放。
  */
 class VideoPlaybackController(
     context: Context,
@@ -85,7 +85,8 @@ class VideoPlaybackController(
     private val _state = MutableStateFlow(VideoPlaybackState())
     val state: StateFlow<VideoPlaybackState> = _state.asStateFlow()
 
-    private var exo: ExoPlayer? = null
+    // AndroidView 必须观察播放器引用本身；仅观察播放状态不会使其 update 重跑。
+    private var exo: ExoPlayer? by mutableStateOf(null)
     private var ticker: Job? = null
     private var currentFile: File? = null
 
@@ -143,6 +144,10 @@ class VideoPlaybackController(
                 status = VideoStatus.ERROR,
                 error = "无法播放此视频，可保存到本地",
             )
+        }
+
+        override fun onRenderedFirstFrame() {
+            Log.i(VIDEO_TAG, "first video frame rendered")
         }
     }
 
@@ -264,6 +269,7 @@ fun VideoPlayer(
     val scope = rememberCoroutineScope()
     val controller = remember(file) { VideoPlaybackController(context, scope) }
     val state by controller.state.collectAsState()
+    val player = controller.player
     val lifecycleOwner = LocalLifecycleOwner.current
 
     LaunchedEffect(file) { controller.load(file) }
@@ -285,8 +291,7 @@ fun VideoPlayer(
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
-                // 查看器位于 Dialog 的独立窗口，默认 SurfaceView 无法合成会黑屏；
-                // 布局里固定 app:surface_type="texture_view"。
+                // 使用可随 Compose 覆盖层合成的 TextureView。
                 (android.view.LayoutInflater.from(ctx)
                     .inflate(R.layout.view_qingliao_video_player, null) as PlayerView).apply {
                     layoutParams = ViewGroup.LayoutParams(
@@ -296,9 +301,12 @@ fun VideoPlayer(
                 }
             },
             update = { view ->
-                val p = controller.player
-                if (view.player !== p) view.player = p
+                if (view.player !== player) {
+                    view.player = player
+                    Log.i(VIDEO_TAG, "video view bound: player=${player != null}, surface=${view.videoSurfaceView?.javaClass?.simpleName}")
+                }
             },
+            onRelease = { view -> view.player = null },
         )
 
         if (state.status == VideoStatus.ERROR) {
@@ -337,7 +345,7 @@ fun VideoPlayer(
 }
 
 @Composable
-private fun VideoControls(
+internal fun VideoControls(
     state: VideoPlaybackState,
     onPlayPause: () -> Unit,
     onSeek: (Long) -> Unit,
@@ -393,7 +401,9 @@ private fun VideoControls(
                     onSeek(dragMs)
                 }
             },
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).height(48.dp)
+                .semantics { contentDescription = "视频进度" },
+            enabled = duration > 0L && state.status != VideoStatus.ERROR,
             colors = SliderDefaults.colors(
                 thumbColor = Color.White,
                 activeTrackColor = Color.White,

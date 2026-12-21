@@ -135,7 +135,7 @@ import org.webrtc.VideoTrack
  * - AuthRepository.authState 驱动欢迎页 ↔ 首页；登录入口走 RepositoryAuthRoute（不创建旧 MainViewModel）；
  * - 手机单栏：底部三 Tab 首页 + 全屏聊天；宽屏（≥ 840dp）：导航栏 + 列表 + 右栏聊天双栏；
  * - 三 Tab 注入 RepositoryChatsPane / ContactsPane / SettingsPane；聊天注入 RepositoryChatRuntime + ChatViewModel；
- * - 媒体查看为全窗口 Dialog 覆盖层；深链 pendingJoinRoom 走 JoinRoomDialogContent（ChatRepository.joinRoom）；
+ * - 媒体查看为 Activity 内全屏覆盖层；深链 pendingJoinRoom 走 JoinRoomDialogContent（ChatRepository.joinRoom）；
  * - 返回键顺序：媒体 → 聊天 → 首页；宽屏保留当前聊天，仅清空右栏。
  */
 @Composable
@@ -218,13 +218,8 @@ fun AppShell(
         // 媒体查看覆盖层：不销毁聊天状态；返回键先关媒体。
         val media = state.mediaViewer
         if (media != null && state.storageReady && state.signedIn) {
-            Dialog(
-                onDismissRequest = viewModel::closeMedia,
-                properties = DialogProperties(
-                    usePlatformDefaultWidth = false,
-                    decorFitsSystemWindows = false,
-                    dismissOnClickOutside = false,
-                ),
+            Box(
+                Modifier.fillMaxSize().background(Color.Black),
             ) {
                 MediaViewer(
                     ref = media,
