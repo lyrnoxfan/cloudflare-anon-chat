@@ -114,12 +114,14 @@ import com.lyrnox.qingliao.ui.navigation.AppShellState
 import com.lyrnox.qingliao.ui.navigation.AppShellViewModel
 import com.lyrnox.qingliao.ui.navigation.BootState
 import com.lyrnox.qingliao.ui.navigation.HomeTab
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.core.content.ContextCompat
+import java.io.File
 import org.json.JSONObject
 import org.webrtc.EglBase
 import org.webrtc.VideoTrack
@@ -653,7 +655,7 @@ private fun RepositoryChatPane(
         VoicePlaybackController(
             scope = scope,
             resolveFile = { room, messageId ->
-                container.mediaRepository.ensureCached(room, messageId, "audio").getOrNull()
+                loadVoiceFile(container, context, room, messageId)
             },
             engineFactory = { ExoPlayerAudioEngine(context) },
         )
@@ -974,6 +976,61 @@ private fun ActiveCallOverlay(
             onEnd = onEnd,
         )
     }
+}
+
+/** 语音文件加载：优先走统一媒体缓存，失败时用独立缓存目录直接下载并重试，避免单点失败。 */
+private suspend fun loadVoiceFile(
+    container: AppContainer,
+    context: Context,
+    roomId: String,
+    messageId: String,
+): Result<File> {
+    val cached = container.mediaRepository.ensureCached(roomId, messageId, "audio")
+    if (cached.isSuccess) {
+        runCatching {
+            File(context.cacheDir, "voice-load.log").appendText("${System.currentTimeMillis()} OK(cache) $roomId/$messageId\n")
+        }
+        return cached
+    }
+    var last: Throwable? = cached.exceptionOrNull()
+    runCatching {
+        File(context.cacheDir, "voice-load.log").appendText(
+            "${System.currentTimeMillis()} FAIL(cache) $roomId/$messageId ${last?.javaClass?.simpleName}: ${last?.message}\n"
+        )
+    }
+    val safeRoom = roomId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(80)
+    val safeId = messageId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(80)
+    if (safeRoom.isEmpty() || safeId.isEmpty()) {
+        return Result.failure(IllegalStateException(last?.message ?: "语音地址无效"))
+    }
+    val dir = File(File(context.cacheDir, "voice-cache"), safeRoom)
+    val dest = File(dir, safeId)
+    if (dest.isFile && dest.length() > 0L) return Result.success(dest)
+    repeat(3) { attempt ->
+        try {
+            if (attempt > 0) delay(350L * attempt)
+            if (!dir.exists()) dir.mkdirs()
+            val url = container.api.resolveDownloadUrl(roomId, messageId)
+            container.api.download(url, dest)
+            if (dest.isFile && dest.length() > 0L) {
+                runCatching {
+                    File(context.cacheDir, "voice-load.log").appendText("${System.currentTimeMillis()} OK(fallback#$attempt) $roomId/$messageId ${dest.length()}\n")
+                }
+                return Result.success(dest)
+            }
+            last = IllegalStateException("下载内容为空")
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            last = t
+            runCatching {
+                File(context.cacheDir, "voice-load.log").appendText(
+                    "${System.currentTimeMillis()} FAIL(fallback#$attempt) $roomId/$messageId ${t.javaClass.simpleName}: ${t.message}\n"
+                )
+            }
+        }
+    }
+    return Result.failure(IllegalStateException(last?.message?.takeIf { it.isNotBlank() } ?: "媒体加载失败"))
 }
 
 @Composable

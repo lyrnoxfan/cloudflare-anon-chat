@@ -67,7 +67,7 @@ fun MediaViewer(
         VoicePlaybackController(
             scope = scope,
             resolveFile = { roomId, messageId ->
-                loader.ensureCached(roomId, messageId, MediaKinds.AUDIO).getOrNull()
+                loader.ensureCached(roomId, messageId, MediaKinds.AUDIO)
             },
             engineFactory = { ExoPlayerAudioEngine(context) },
         )

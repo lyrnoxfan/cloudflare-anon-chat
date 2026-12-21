@@ -359,7 +359,7 @@ private object VoicePlaybackArbiter {
  */
 class VoicePlaybackController(
     private val scope: CoroutineScope,
-    private val resolveFile: suspend (roomId: String, messageId: String) -> File?,
+    private val resolveFile: suspend (roomId: String, messageId: String) -> Result<File>,
     private val engineFactory: () -> AudioPlaybackEngine = { MediaPlayerAudioEngine() },
     private val tickerMs: Long = 80L,
 ) {
@@ -463,21 +463,23 @@ class VoicePlaybackController(
             error = null,
         )
         loadJob = scope.launch {
-            val file = try {
+            val resolved = try {
                 resolveFile(roomId, messageId)
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Exception) {
-                null
+            } catch (t: Throwable) {
+                Result.failure(t)
             }
             if (gen != generation) return@launch
+            val file = resolved.getOrNull()
             if (file == null || !file.isFile) {
+                val reason = resolved.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
                 _state.value = VoicePlaybackState(
                     messageId = messageId,
                     status = VoiceStatus.ERROR,
                     positionMs = 0L,
                     durationMs = hint,
-                    error = "语音加载失败",
+                    error = if (reason != null) "语音加载失败：$reason" else "语音加载失败",
                 )
                 return@launch
             }
