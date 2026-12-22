@@ -5,7 +5,6 @@ import kotlin.math.min
 
 /**
  * 聊天运行时纯函数与常量（无 Android 依赖，JVM 单测可直接覆盖）。
- * 规则来源：docs/2.0/ARCHITECTURE.md §4.4–§4.6、§5.3–§5.4。
  */
 object ChatRuntimeRules {
     const val MAX_TEXT_LENGTH = 4000

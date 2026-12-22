@@ -81,7 +81,7 @@ data class ChatMessageItem(
 }
 
 /**
- * 聊天连接状态（与 docs/2.0/ARCHITECTURE.md §4.1 对齐）。
+ * 聊天连接状态。
  * 额外补充 [NotFound]（404 终态）与 [Failed]（首屏/手动操作的可重试失败）。
  */
 sealed interface ChatConnectionState {
@@ -193,7 +193,7 @@ data class ChatSearchState(
 
 /**
  * 聊天页唯一 UI 状态。
- * 同时表达 Loading / Content / Empty / Error / Offline，见 docs/2.0/ARCHITECTURE.md §5.1。
+ * 同时表达 Loading / Content / Empty / Error / Offline 状态。
  */
 data class ChatUiState(
     val roomId: String = "",

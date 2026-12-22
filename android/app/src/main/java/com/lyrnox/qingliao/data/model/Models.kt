@@ -2,7 +2,7 @@ package com.lyrnox.qingliao.data.model
 
 import java.io.File
 
-/** 2.0 领域模型（docs/2.0/DATA-CONTRACT.md §3）。 */
+/** 应用领域模型。 */
 
 data class SessionProfile(val id: String, val nickname: String)
 

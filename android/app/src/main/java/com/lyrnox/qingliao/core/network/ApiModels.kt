@@ -1,6 +1,6 @@
 package com.lyrnox.qingliao.core.network
 
-/** Wire 模型与错误模型（对应 docs/2.0/DATA-CONTRACT.md §1.5 / §2）。 */
+/** 接口传输模型与错误模型。 */
 
 data class ApiSession(
     val id: String,
