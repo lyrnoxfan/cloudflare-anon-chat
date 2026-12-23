@@ -28,7 +28,7 @@ import org.robolectric.annotation.ConscryptMode
  */
 @ConscryptMode(ConscryptMode.Mode.OFF)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], application = android.app.Application::class)
 class StoreFacadeTest {
 
     private lateinit var context: Context
@@ -128,21 +128,22 @@ class StoreFacadeTest {
     @Test
     fun noteMessage_dedupesAndTracksUnread() {
         store.addFriend("f1", "小红", "pw")
-        store.noteMessage("f1", "hi", 100L, incoming = true, messageId = "m1")
+        val base = System.currentTimeMillis() + 1_000L
+        store.noteMessage("f1", "hi", base + 100L, incoming = true, messageId = "m1")
         assertEquals(1, store.friends().single().unread)
         assertEquals("hi", store.friends().single().preview)
         // 重复 messageId 不重复计数
-        store.noteMessage("f1", "hi-dup", 200L, incoming = true, messageId = "m1")
+        store.noteMessage("f1", "hi-dup", base + 200L, incoming = true, messageId = "m1")
         assertEquals(1, store.friends().single().unread)
         // 旧消息忽略
-        store.noteMessage("f1", "old", 50L, incoming = true, messageId = "m0")
+        store.noteMessage("f1", "old", base + 50L, incoming = true, messageId = "m0")
         assertEquals("hi", store.friends().single().preview)
         // 历史回填不加未读
-        store.updatePreview("f1", "history", 300L, "m2")
+        store.updatePreview("f1", "history", base + 300L, "m2")
         assertEquals("history", store.friends().single().preview)
         assertEquals(1, store.friends().single().unread)
         // 新实时消息累加
-        store.noteMessage("f1", "new", 400L, incoming = true, messageId = "m3")
+        store.noteMessage("f1", "new", base + 400L, incoming = true, messageId = "m3")
         assertEquals(2, store.friends().single().unread)
 
         store.markRead("f1")

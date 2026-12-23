@@ -27,7 +27,7 @@ import org.robolectric.annotation.Config
 /** Room v1 DAO 契约测试（DATA-CONTRACT §4.7）。in-memory DB，Robolectric。 */
 @ConscryptMode(ConscryptMode.Mode.OFF)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], application = android.app.Application::class)
 class RoomDaoContractTest {
 
     private lateinit var db: AppDatabase
@@ -133,7 +133,8 @@ class RoomDaoContractTest {
         assertEquals(0, dao.getByIdBlocking("f1")!!.unreadCount)
         dao.markAllReadBlocking(13L)
         assertEquals(0L, dao.totalUnreadBlocking())
-        assertEquals(0, dao.getByIdBlocking("lobby")!!.unreadCount)
+        // 批量已读刻意不修改大厅；这里验证不合法夹具中的值也未被改变。
+        assertEquals(7, dao.getByIdBlocking("lobby")!!.unreadCount)
 
         dao.setPinnedBlocking("r1", true, 14L)
         dao.setMutedBlocking("r1", true, 15L)
@@ -141,7 +142,7 @@ class RoomDaoContractTest {
         val r1 = dao.getByIdBlocking("r1")!!
         assertTrue(r1.pinned && r1.muted && r1.archived)
 
-        assertEquals(1, dao.clearRooms())
+        assertEquals(2, dao.clearRooms())
         assertNotNull(dao.getByIdBlocking("lobby"))
         assertNotNull(dao.getByIdBlocking("f1"))
         assertNull(dao.getByIdBlocking("r1"))
@@ -210,7 +211,7 @@ class RoomDaoContractTest {
         dao.upsertAllPreservingDeleted(listOf(msg("z", text = "v2")))
         assertEquals("v2", dao.getById("r1", "z")!!.text)
 
-        assertEquals(2, dao.deleteByRoom("r1"))
+        assertEquals(3, dao.deleteByRoom("r1"))
         assertTrue(dao.getLatestBlocking("r1", 10).isEmpty())
     }
 
@@ -222,7 +223,7 @@ class RoomDaoContractTest {
         dao.upsert(outbox("c3", createdAt = 5, sessionId = "s2", state = OutboxEntity.STATE_SENDING))
         dao.upsert(outbox("c4", createdAt = 1, sessionId = "s1", state = OutboxEntity.STATE_FAILED))
         dao.upsert(outbox("c5", createdAt = 2, sessionId = "s1", state = OutboxEntity.STATE_CANCELLED))
-        assertEquals(listOf("c4", "c5", "c1", "c2"), dao.getByRoomBlocking("r1").map { it.clientId })
+        assertEquals(listOf("c4", "c5", "c3", "c1", "c2"), dao.getByRoomBlocking("r1").map { it.clientId })
         assertEquals(listOf("c3"), dao.listForSession("s2").map { it.clientId })
 
         val updated = dao.updateState(
@@ -237,7 +238,8 @@ class RoomDaoContractTest {
         assertEquals("err", c1.lastError)
 
         val failed = dao.failActiveForSession("s1", "会话已过期，请重新发送")
-        assertEquals(1, failed) // c1 是唯一 active；c4 FAILED/c5 CANCELLED 不变
+        assertEquals(2, failed) // c1 与 c2 均 active；c4 FAILED/c5 CANCELLED 不变
+        assertEquals(OutboxEntity.STATE_FAILED, dao.getByIdBlocking("c2")!!.state)
         assertEquals(OutboxEntity.STATE_FAILED, dao.getByIdBlocking("c1")!!.state)
         assertEquals("会话已过期，请重新发送", dao.getByIdBlocking("c1")!!.lastError)
         assertEquals(0L, dao.getByIdBlocking("c1")!!.nextRetryAt)

@@ -54,7 +54,7 @@ import kotlin.random.Random
 /** ChatRepository 核心契约测试（Room in-memory + fake API + fake cipher）。 */
 @ConscryptMode(ConscryptMode.Mode.OFF)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], application = android.app.Application::class)
 class ChatRepositoryTest {
 
     private class FakeApi : QingliaoApi {
