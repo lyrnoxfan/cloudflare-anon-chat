@@ -28,7 +28,16 @@ export async function signed(env:Env,s:string){need(env.APP_SECRET?.length>=32,5
 export async function capability(env:Env,scope:string,expires=now()+120000){return `${expires}.${await signed(env,scope+':'+expires)}`}
 export async function verifyCap(env:Env,token:string|null,scope:string){need(token,403,'授权缺失');const [exp,sig]=token.split('.');need(Number(exp)>now()&&Number(exp)<now()+3600001&&equal(await signed(env,scope+':'+exp),sig||''),403,'授权已过期')}
 export async function session(req:Request,env:Env){const token=req.headers.get('cookie')?.match(/(?:^|;\s*)chat=([^;]+)/)?.[1];need(token,401,'请先输入昵称');const s=await env.DB.prepare('SELECT id,nickname,expires,user_id FROM anonymous_sessions WHERE token_hash=? AND expires>?').bind(await sha(token),now()).first<Session>();need(s,401,'会话已过期，请重新输入昵称');return s}
-export async function roomAuth(env:Env,room:string,s:Session){const r=await env.DB.prepare("SELECT * FROM rooms WHERE id=? AND status='active'").bind(room).first<any>();need(r,404,'房间不存在');if(r.kind==='private'){const g=await env.DB.prepare('SELECT expires FROM room_sessions WHERE room_id=? AND session_id=? AND expires>?').bind(room,s.id,now()).first();need(g,403,'私人房间授权已过期，请重新输入口令')}return r}
+export async function roomAuth(env:Env,room:string,s:Session){
+  // Read the grant and room in one snapshot. A missing grant is distinct from a missing room.
+  const r=await env.DB.prepare(`SELECT r.id,r.name,r.kind,g.expires AS grantExpires
+    FROM rooms r LEFT JOIN room_sessions g ON r.kind='private' AND g.room_id=r.id AND g.session_id=?
+    WHERE r.id=? AND r.status='active'`).bind(s.id,room)
+    .first<{id:string;name:string;kind:string;grantExpires:number|null}>();
+  need(r,404,'房间不存在');
+  if(r.kind==='private')need(r.grantExpires && r.grantExpires>now(),403,'私人房间授权已过期，请重新输入口令');
+  return r
+}
 export async function rate(env:Env,key:string,max:number,ms=60000,cost=1){const stub=env.GUARD.get(env.GUARD.idFromName(key));const r=await stub.fetch('https://guard/check',{method:'POST',body:JSON.stringify({max,ms,cost})});need(r.ok,429,'操作过于频繁，请稍后重试')}
 export function origin(req:Request){const u=new URL(req.url);need(req.headers.get('origin')===u.origin,403,'请求来源不受信任')}
 export function mediaKind(mime:string,requested:string){const base=mime.split(';')[0].toLowerCase();if(requested==='audio'){need(['audio/webm','audio/ogg','audio/mp4','audio/mpeg','audio/wav'].includes(base),415,'不支持的录音格式');return 'audio'}if(['image/png','image/jpeg','image/gif','image/webp'].includes(base))return 'image';if(['video/mp4','video/webm','video/ogg','video/quicktime'].includes(base))return 'video';return 'file'}

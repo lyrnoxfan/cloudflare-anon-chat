@@ -16,6 +16,9 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -25,6 +28,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      - run: pnpm test:unit
+      - run: pnpm exec playwright install --with-deps --only-shell chromium
+      - run: pnpm test:web
       - name: Deploy Worker
         run: pnpm exec wrangler deploy --config wrangler.test.jsonc
         env:

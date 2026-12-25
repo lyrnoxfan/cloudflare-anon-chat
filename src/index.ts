@@ -189,7 +189,9 @@ export default {
      need(env.DEV_LOCAL==='true'&&['localhost','127.0.0.1'].includes(url.hostname),404);const u=await env.DB.prepare("SELECT * FROM uploads WHERE id=? AND room_id=? AND author=? AND status='pending' AND expires>?").bind(arg,rid,s.id,now()).first<any>();need(u,403);need(req.headers.get('content-type')===u.mime,415);need(Number(req.headers.get('content-length'))===u.size,413);await env.MEDIA.put(u.staging_key,req.body,{httpMetadata:{contentType:u.mime}});return json({})
    }
    // One persistent authority per room orders writes and broadcasts. Client headers are replaced.
-   const headers=new Headers(req.headers);headers.set('x-chat-session',JSON.stringify(s));headers.set('x-chat-room',rid);headers.set('x-chat-ip',ip);
+    // Headers are byte strings. Escape UTF-16 code units (including emoji pairs) as JSON.
+    const encoded=JSON.stringify(s).replace(/[^\x20-\x7e]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
+    const headers=new Headers(req.headers);headers.set('x-chat-session',encoded);headers.set('x-chat-room',rid);headers.set('x-chat-ip',ip);
    return await env.ROOMS.get(env.ROOMS.idFromName(rid)).fetch(new Request(req,{headers}));
  }
  const res=await env.ASSETS.fetch(req);const h=new Headers(res.headers);h.set('X-Content-Type-Options','nosniff');h.set('Referrer-Policy','no-referrer');h.set('Permissions-Policy','camera=(self), microphone=(self), display-capture=(self)');h.set('Content-Security-Policy',"default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self' wss: https://*.r2.cloudflarestorage.com https://cloudflareinsights.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");return new Response(res.body,{status:res.status,headers:h});

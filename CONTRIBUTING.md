@@ -4,11 +4,12 @@
 
 ## 开发环境
 
-- Node.js ≥ 22，pnpm 10.32.1
+- Node.js ≥ 22.15，pnpm 10.32.1
 - JDK 17、Android SDK Platform 35 / Build-Tools 35.0.0（Android 客户端）
 
 ```bash
 pnpm install --frozen-lockfile
+pnpm exec playwright install --only-shell chromium
 cp .dev.vars.example .dev.vars   # DEV_LOCAL=true，APP_SECRET 自备
 pnpm db:local
 pnpm dev

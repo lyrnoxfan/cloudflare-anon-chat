@@ -401,6 +401,97 @@ class ChatConnectionMachineTest {
     }
 
     @Test
+    fun duplicateReady_doesNotRestartResyncOrNotifyTwice() = runTest {
+        val api = FakeApi(); val host = FakeHost()
+        val gate = CompletableDeferred<Unit>()
+        host.resyncBehavior = { _, _ -> gate.await() }
+        val m = machine(api, FakeNetwork(), host, backgroundScope)
+        m.open("r1"); runCurrent()
+        val (_, listener, socket) = api.sockets.single()
+        repeat(2) {
+            listener.onEvent(socket, ChatSocketEvent.Ready)
+            runCurrent()
+        }
+        assertEquals(1, host.resyncCalls.size)
+        assertTrue(host.readyCalls.isEmpty())
+        gate.complete(Unit); runCurrent()
+        listener.onEvent(socket, ChatSocketEvent.Ready); runCurrent()
+        assertEquals(1, host.resyncCalls.size)
+        assertEquals(listOf("r1"), host.readyCalls)
+        assertEquals(ConnectionState.Connected, m.state.value)
+    }
+
+    @Test
+    fun readyQueuedBeforeTimeoutAtDeadline_keepsConnection() = runTest {
+        val api = FakeApi(); val host = FakeHost()
+        val m = machine(api, FakeNetwork(), host, backgroundScope)
+        m.open("r1"); runCurrent()
+        val (_, listener, socket) = api.sockets.single()
+        // advanceTimeBy 不执行恰好在截止时刻的任务；先入队 ready，再让计时器和 actor 运行。
+        advanceTimeBy(60_000)
+        listener.onEvent(socket, ChatSocketEvent.Ready)
+        runCurrent()
+        assertEquals(ConnectionState.Connected, m.state.value)
+        assertEquals(listOf("r1"), host.readyCalls)
+        assertTrue(socket.closes.isEmpty())
+    }
+
+    @Test
+    fun queuedResyncSuccess_afterFailure_doesNotReviveDisconnectedSocket() = runTest {
+        val api = FakeApi(); val host = FakeHost()
+        val m = machine(api, FakeNetwork(), host, backgroundScope)
+        m.open("r1"); runCurrent()
+        val (_, listener, socket) = api.sockets.single()
+        host.resyncBehavior = { _, _ ->
+            // 先将断线入队，随后同一轮补拉成功入队；两者拥有相同的 generation。
+            listener.onFailure(socket, ApiException(0, "net", ApiErrorKind.NETWORK), null)
+        }
+        listener.onEvent(socket, ChatSocketEvent.Ready); runCurrent()
+        assertReconnecting(m.state.value, 1, 1000, 1200)
+        assertTrue(host.readyCalls.isEmpty())
+        advanceTimeBy(1300); runCurrent()
+        assertEquals(2, api.sockets.size)
+    }
+
+    @Test
+    fun repeatedResyncFailures_increaseBackoffUntilSyncSucceeds() = runTest {
+        val api = FakeApi(); val host = FakeHost()
+        host.resyncBehavior = { _, _ -> throw ApiException(500, "服务器错误", ApiErrorKind.SERVER) }
+        val m = machine(api, FakeNetwork(), host, backgroundScope)
+        m.open("r1"); runCurrent()
+        repeat(3) { i ->
+            val (_, listener, socket) = api.sockets[i]
+            listener.onEvent(socket, ChatSocketEvent.Ready); runCurrent()
+            val base = 1000L shl i
+            assertReconnecting(m.state.value, i + 1, base, base * 12 / 10)
+            advanceTimeBy(base * 12 / 10); runCurrent()
+        }
+        host.resyncBehavior = { _, _ -> }
+        val (_, listener, socket) = api.sockets.last()
+        listener.onEvent(socket, ChatSocketEvent.Ready); runCurrent()
+        assertEquals(ConnectionState.Connected, m.state.value)
+        listener.onClosed(socket, 1006, "断线"); runCurrent()
+        assertReconnecting(m.state.value, 1, 1000, 1200)
+    }
+
+    @Test
+    fun resyncRateLimited_honorsRetryAfter() = runTest {
+        val api = FakeApi(); val host = FakeHost()
+        host.resyncBehavior = { _, _ ->
+            throw ApiException(429, "频繁", ApiErrorKind.RATE_LIMITED, retryAfterMs = 15_000L)
+        }
+        val m = machine(api, FakeNetwork(), host, backgroundScope)
+        m.open("r1"); runCurrent()
+        val (_, listener, socket) = api.sockets.single()
+        listener.onEvent(socket, ChatSocketEvent.Ready); runCurrent()
+        assertReconnecting(m.state.value, 1, 15_000, 15_000)
+        advanceTimeBy(14_999); runCurrent()
+        assertEquals(1, api.sockets.size)
+        advanceTimeBy(1); runCurrent()
+        assertEquals(2, api.sockets.size)
+    }
+
+    @Test
     fun initialOffline_openWaitsForNetwork_withoutSocket() = runTest {
         val api = FakeApi(); val net = FakeNetwork(initial = false); val host = FakeHost()
         val m = machine(api, net, host, backgroundScope)

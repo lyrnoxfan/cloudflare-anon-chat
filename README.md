@@ -60,7 +60,7 @@
 ### 客户端
 
 - Android：Kotlin + Jetpack Compose，单 Activity 架构，支持浅色/深色/跟随系统主题、自定义头像与本地 Room 数据库。
-- 网页版：原生 HTML/CSS/JavaScript，支持消息、媒体、搜索、成员列表与深链加入房间。
+- 网页版：原生 HTML/CSS/JavaScript，支持消息、媒体、搜索、成员列表与深链加入房间。切换房间时按房间暂存未发送的文字，刷新或关闭页面后清除。连接中断后自动退避重连并同步历史。
 - 两端共用同一套会话、账号、房间、消息、上传与通话接口。
 
 ## 界面预览
@@ -148,7 +148,7 @@
 
 ### 环境要求
 
-- Node.js 22 或更高版本
+- Node.js 22.15+（测试使用 `node:sqlite` 和 `node:module` 的 `registerHooks`）
 - pnpm 10.32.1
 - JDK 17（仅 Android 构建）
 - Android SDK Platform 35 / Build-Tools 35.0.0（仅 Android 构建）
@@ -199,15 +199,20 @@ export ANDROID_HOME=/path/to/android-sdk
 ### 运行测试
 
 ```bash
-# 后端类型检查与测试
+# 可分开运行，不需要本地 workerd
 pnpm typecheck
-pnpm test
+pnpm test:unit   # SQLite 内存库、消息与分页、搜索、通话契约、直连路径
+pnpm exec playwright install --only-shell chromium
+pnpm test:web    # Chromium，模拟 HTTP / WebSocket 时序
+
+# 包含以上测试、本地 Worker 集成测试、JS 语法检查和部署预演
+pnpm check
 
 # 实时协作测试（需要 Chromium）
 pnpm test:live
 ```
 
-部分集成测试依赖本地 `workerd`，在 ARM / proot 环境下可能无法启动。
+完整集成测试需先按快速开始配置 `.dev.vars`，并保持 8787 端口空闲。部分 ARM / proot 环境启动 `workerd` 时可能出现内存映射错误，可先分别运行 `test:unit` 和 `test:web`；这两组测试不覆盖真实 D1、R2 或 WebSocket 升级。推送触发的 Worker 部署会先执行类型检查及这两组测试。
 
 ## 配置
 

@@ -7,16 +7,44 @@ export class ChatRoom {
  private queue:Promise<any>=Promise.resolve();private calls:CallService;
  constructor(private state:DurableObjectState,private env:Env){this.calls=new CallService(state,env,(v)=>this.broadcast(v))}
  private ordered<T>(fn:()=>Promise<T>):Promise<T>{const p=this.queue.then(fn,fn);this.queue=p.catch(()=>{});return p}
- private broadcast(v:any){for(const ws of this.state.getWebSockets()){try{const a=ws.deserializeAttachment() as any;if(a.until<=now()){ws.close(4003,'授权已过期');continue}if(v.type==='message')ws.send(JSON.stringify({...v,message:publicMessage(v.message,a.sid)}));else ws.send(JSON.stringify(v))}catch{}}}
- private presence(){const people=new Map<string,any>(),livePeers=[];for(const ws of this.state.getWebSockets()){const a=ws.deserializeAttachment() as any;if(a.until<=now()){ws.close(4003,'授权已过期');continue}people.set(a.sid,{id:a.sid,nickname:a.nickname});if(a.peer&&ws.readyState===1)livePeers.push({peer:a.peer,id:a.sid,nickname:a.nickname})}this.broadcast({type:'presence',members:[...people.values()],count:people.size,livePeers})}
+ private broadcast(v:any){
+   // Message visibility has exactly two variants. Never reuse the sender's `mine` for peers.
+   let own:string|undefined,other:string|undefined;
+   for(const ws of this.state.getWebSockets()){
+     if(ws.readyState!==1)continue;
+     try{
+       const a=ws.deserializeAttachment() as any;
+       if(!a||a.until<=now()){ws.close(4003,'授权已过期');continue}
+       if(v.type!=='message')ws.send(other??=JSON.stringify(v));
+       else if(v.message.author===a.sid)ws.send(own??=JSON.stringify({...v,message:publicMessage(v.message,a.sid)}));
+       else ws.send(other??=JSON.stringify({...v,message:publicMessage(v.message,a.sid)}));
+     }catch{/* A closing peer must not interrupt delivery to the rest of the room. */}
+   }
+ }
+ private presence(){
+   const people=new Map<string,{id:string;nickname:string}>(),livePeers=[];
+   for(const ws of this.state.getWebSockets()){
+     if(ws.readyState!==1)continue;
+     const a=ws.deserializeAttachment() as any;
+     if(!a||a.until<=now()){ws.close(4003,'授权已过期');continue}
+     people.set(a.sid,{id:a.sid,nickname:a.nickname});
+     if(a.peer)livePeers.push({peer:a.peer,id:a.sid,nickname:a.nickname})
+   }
+   this.broadcast({type:'presence',members:[...people.values()],count:people.size,livePeers})
+ }
  async fetch(req:Request):Promise<Response>{return this.ordered(async()=>{try{
  const s=JSON.parse(req.headers.get('x-chat-session')||'null') as Session;const rid=req.headers.get('x-chat-room')!;need(s&&s.expires>now(),401);const r=await roomAuth(this.env,rid,s);const url=new URL(req.url);const [,op,arg]=url.pathname.match(/\/r\/[^/]+\/([^/]+)(?:\/([^/]+))?$/)!;
  if(op==='state'&&req.method==='GET')return json({room:{id:r.id,name:r.name,kind:r.kind},call:await this.calls.snapshot(s)});
  if(op==='ws'&&req.headers.get('upgrade')?.toLowerCase()==='websocket'){
-   need(this.state.getWebSockets().length<200,429,'房间连接数已达上限');await rate(this.env,'ws:'+s.id,30);const pair=new WebSocketPair();this.state.acceptWebSocket(pair[1]);const grant=r.kind==='private'?await this.env.DB.prepare('SELECT expires FROM room_sessions WHERE room_id=? AND session_id=?').bind(rid,s.id).first<any>():null;const peer=id(),until=Math.min(s.expires,grant?.expires||s.expires);pair[1].serializeAttachment({sid:s.id,nickname:s.nickname,rid,peer,until});pair[1].send(JSON.stringify({type:'ready',livePeer:peer,liveLease:until-now(),liveRelay:r.kind==='private'&&this.env.LIVE_RELAY_ENABLED==='true'&&liveRelayReady(this.env)}));this.presence();return new Response(null,{status:101,webSocket:pair[0]})
+   need(this.state.getWebSockets().length<200,429,'房间连接数已达上限');await rate(this.env,'ws:'+s.id,30);
+   const peer=id(),until=Math.min(s.expires,r.grantExpires??s.expires);
+   need(until>now(),403,'授权已过期');
+   const pair=new WebSocketPair();this.state.acceptWebSocket(pair[1]);
+   pair[1].serializeAttachment({sid:s.id,nickname:s.nickname,rid,peer,until});
+   pair[1].send(JSON.stringify({type:'ready',livePeer:peer,liveLease:until-now(),liveRelay:r.kind==='private'&&this.env.LIVE_RELAY_ENABLED==='true'&&liveRelayReady(this.env)}));this.presence();return new Response(null,{status:101,webSocket:pair[0]})
  }
  if(op==='history'&&req.method==='GET'){
-   const cursor=url.searchParams.get('before');let values:any[]=[rid],clause='';if(cursor){let c:any;try{c=JSON.parse(atob(cursor))}catch{throw new Fault(400,'分页游标无效')}need(Array.isArray(c)&&Number.isSafeInteger(c[0])&&typeof c[1]==='string',400);clause=' AND (created<? OR (created=? AND id<?))';values.push(c[0],c[0],c[1])}
+   const cursor=url.searchParams.get('before');let values:any[]=[rid],clause='';if(cursor){let c:any;try{c=JSON.parse(atob(cursor))}catch{throw new Fault(400,'分页游标无效')}need(Array.isArray(c)&&Number.isSafeInteger(c[0])&&typeof c[1]==='string',400);clause=' AND (created,id)<(?,?)';values.push(c[0],c[1])}
    const rows=await this.env.DB.prepare(`SELECT * FROM messages WHERE room_id=?${clause} ORDER BY created DESC,id DESC LIMIT 51`).bind(...values).all<any>();const page=rows.results.slice(0,50);const last=page.at(-1);return json({messages:page.reverse().map(m=>publicMessage(m,s.id)),next:rows.results.length>50?btoa(JSON.stringify([last.created,last.id])):null})
  }
  if(op==='search'&&req.method==='GET'){
@@ -27,8 +55,10 @@ export class ChatRoom {
  }
  if(op==='send'&&req.method==='POST'){
    await rate(this.env,'msg:'+s.id,40);await rate(this.env,'msgip:'+req.headers.get('x-chat-ip'),100);const b=await body(req),client=cid(b.clientId),value=text(b.text,LIMITS.text);need(!await this.env.DB.prepare("SELECT id FROM uploads WHERE room_id=? AND author=? AND client_id=? AND status='pending'").bind(rid,s.id,client).first(),409,'该消息标识已用于上传');
-   await this.env.DB.prepare("INSERT INTO messages(id,room_id,author,nickname,client_id,kind,text,created) VALUES(?,?,?,?,?,'text',?,?) ON CONFLICT(room_id,author,client_id) DO NOTHING").bind(id(),rid,s.id,s.nickname,client,value,now()).run();
-   const m=await this.env.DB.prepare('SELECT * FROM messages WHERE room_id=? AND author=? AND client_id=?').bind(rid,s.id,client).first<any>();this.broadcast({type:'message',message:m});return json({message:publicMessage(m,s.id)})
+   const inserted=await this.env.DB.prepare("INSERT INTO messages(id,room_id,author,nickname,client_id,kind,text,created) VALUES(?,?,?,?,?,'text',?,?) ON CONFLICT(room_id,author,client_id) DO NOTHING RETURNING *").bind(id(),rid,s.id,s.nickname,client,value,now()).first<any>();
+   const m=inserted??await this.env.DB.prepare('SELECT * FROM messages WHERE room_id=? AND author=? AND client_id=?').bind(rid,s.id,client).first<any>();
+   if(inserted)this.broadcast({type:'message',message:inserted});
+   return json({message:publicMessage(m,s.id)})
  }
  if(op==='delete'&&req.method==='POST'){
    await rate(this.env,'delete:'+s.id,40);const m=await this.env.DB.prepare('SELECT * FROM messages WHERE id=? AND room_id=? AND author=?').bind(arg,rid,s.id).first<any>();need(m,403,'只能删除本次浏览器会话发送的消息');const stmts=[this.env.DB.prepare('UPDATE messages SET deleted=1,text=NULL,object_key=NULL,mime=NULL,size=NULL,filename=NULL,duration=NULL WHERE id=?').bind(arg)];if(m.object_key)stmts.push(this.env.DB.prepare('INSERT OR IGNORE INTO garbage(object_key,created) VALUES(?,?)').bind(m.object_key,now()));await this.env.DB.batch(stmts);this.broadcast({type:'deleted',id:arg});return json({})

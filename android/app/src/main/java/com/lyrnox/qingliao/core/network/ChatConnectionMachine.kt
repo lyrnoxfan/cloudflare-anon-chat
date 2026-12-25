@@ -58,7 +58,7 @@ private sealed interface MachineCmd {
     data class Closed(val gen: Long, val roomId: String, val socket: ChatSocket, val code: Int, val reason: String) : MachineCmd
     data class Network(val online: Boolean) : MachineCmd
     data class RetryTick(val gen: Long, val roomId: String) : MachineCmd
-    data class HeartbeatTimeout(val gen: Long, val roomId: String) : MachineCmd
+    data class HeartbeatTimeout(val gen: Long, val roomId: String, val waitingForReady: Boolean = false) : MachineCmd
     data class StableTick(val gen: Long, val roomId: String) : MachineCmd
     data class ResyncDone(
         val gen: Long,
@@ -71,7 +71,7 @@ private sealed interface MachineCmd {
 /**
  * 单房间 WebSocket 状态机：
  * - 每连接单调 generation + socket 身份校验，旧回调/旧异步结果全部丢弃；
- * - 退避 1/2/4/8/15s + 0–20% 抖动，上限 18s；ready 后重置 attempt；
+ * - 退避 1/2/4/8/15s + 0–20% 抖动，上限 18s；ready 且补拉成功后重置 attempt；
  * - ready 后触发 resync，成功后进入 Connected；25s ping，60s 无入站帧判死重连；
  * - 401/403/4003 交给 host 单飞处理；rejoin 成功也先退避再重连，且每连接周期只恢复一次；
  * - 404 终态停止重连；离线转 WaitingForNetwork，网络恢复立即重连（重置 attempt）。
@@ -362,7 +362,7 @@ class ChatConnectionMachine(
             readyTimeoutJob?.cancel()
             readyTimeoutJob = scope.launch {
                 delay(readyTimeoutMs)
-                commands.trySend(MachineCmd.HeartbeatTimeout(gen, roomId))
+                commands.trySend(MachineCmd.HeartbeatTimeout(gen, roomId, waitingForReady = true))
             }
         } catch (_: Throwable) {
             scheduleReconnect(roomId, gen, "连接失败")
@@ -386,11 +386,11 @@ class ChatConnectionMachine(
         lastInboundAt = System.currentTimeMillis()
         when (val event = cmd.event) {
             ChatSocketEvent.Ready -> {
-                readyTimeoutJob?.cancel(); readyTimeoutJob = null
+                // 每条连接只接受一次 ready，重复帧不能取消正在进行的历史补拉。
+                val timeout = readyTimeoutJob ?: return
+                timeout.cancel(); readyTimeoutJob = null
                 authRecoveryUsed = false
-                attempt = 0
                 startHeartbeat(cmd.gen, cmd.roomId)
-                resyncJob?.cancel()
                 resyncJob = scope.launch {
                     var error: ApiException? = null
                     var denied: RoomAccessDeniedException? = null
@@ -447,7 +447,9 @@ class ChatConnectionMachine(
     }
 
     private fun handleHeartbeatTimeout(cmd: MachineCmd.HeartbeatTimeout) {
-        if (!isCurrent(cmd.gen, cmd.roomId)) return
+        if (!isCurrent(cmd.gen, cmd.roomId) || socket == null) return
+        // ready 和超时事件都可能已经入队，取消计时器不会移除队列中的事件。
+        if (cmd.waitingForReady && readyTimeoutJob == null) return
         scheduleReconnect(cmd.roomId, cmd.gen, "连接超时")
     }
 
@@ -559,7 +561,8 @@ class ChatConnectionMachine(
     }
 
     private suspend fun handleResyncDone(cmd: MachineCmd.ResyncDone) {
-        if (!isCurrent(cmd.gen, cmd.roomId)) return
+        // 断线后到下次连接开始前 generation 仍相同，忽略已入队的旧同步结果。
+        if (!isCurrent(cmd.gen, cmd.roomId) || socket == null) return
         val denied = cmd.denied
         if (denied != null) {
             teardownConnection(clearRoom = false)
@@ -589,11 +592,13 @@ class ChatConnectionMachine(
                     }
                     _state.value = ConnectionState.WaitingForNetwork("网络不可用，等待恢复")
                 }
+                error.status == 429 || error.kind == ApiErrorKind.RATE_LIMITED ->
+                    scheduleReconnect(cmd.roomId, cmd.gen, "请求过于频繁", error.retryAfterMs)
                 else -> scheduleReconnect(cmd.roomId, cmd.gen, "同步失败")
             }
             return
         }
-        if (!isCurrent(cmd.gen, cmd.roomId)) return
+        attempt = 0
         _state.value = ConnectionState.Connected
         try {
             host.onConnectionReady(cmd.roomId, cmd.gen)
@@ -647,7 +652,8 @@ class ChatConnectionMachine(
         startConnect(cmd.roomId)
     }
 
-    private fun handleNetwork(online: Boolean) {        if (!online) {
+    private fun handleNetwork(online: Boolean) {
+        if (!online) {
             if (activeRoom == null || closedByUser) return
             val st = _state.value
             if (st is ConnectionState.AccessDenied || st is ConnectionState.AuthExpired) return
