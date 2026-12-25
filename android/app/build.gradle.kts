@@ -57,8 +57,8 @@ android {
         applicationId = "com.lyrnox.qingliao"
         minSdk = 26
         targetSdk = 35
-        versionCode = 206
-        versionName = "2.0.6"
+        versionCode = 207
+        versionName = "2.0.7"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -227,7 +227,7 @@ val verifyReleaseCertificate = tasks.register("verifyReleaseCertificate") {
         if (exitCode != 0) {
             throw GradleException("apksigner verification failed:\n$output")
         }
-        val actual = Regex("""(?:Signer #1|V2 Signer): certificate SHA-256 digest:\s*([0-9a-fA-F:]+)""")
+        val actual = Regex("""(?:Signer #1|V2 Signer):? certificate SHA-256 digest:\s*([0-9a-fA-F:]+)""")
             .find(output)
             ?.groupValues
             ?.get(1)

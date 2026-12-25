@@ -1,6 +1,6 @@
 # 轻聊 Qingliao
 
-[![Android](https://img.shields.io/badge/Android-2.0.6-3DDC84?logo=android&logoColor=white)](https://github.com/lyrnoxfan/cloudflare-anon-chat/releases/tag/android-v2.0.6)
+[![Android](https://img.shields.io/badge/Android-2.0.7-3DDC84?logo=android&logoColor=white)](https://github.com/lyrnoxfan/cloudflare-anon-chat/releases/tag/android-v2.0.7)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)](android/)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white)](src/)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)

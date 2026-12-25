@@ -43,25 +43,36 @@ jobs:
           echo "version_name=$version_name" >> "$GITHUB_OUTPUT"
           echo "version_code=$version_code" >> "$GITHUB_OUTPUT"
 
-      - name: Prepare release signing
+      - name: Build signed release APK and verify certificate
         id: signing
+        working-directory: android
         env:
           KEYSTORE_BASE64: ${{ secrets.QINGLIAO_RELEASE_KEYSTORE_BASE64 }}
+          LEGACY_KEYSTORE_B64: ${{ secrets.QINGLIAO_RELEASE_KEYSTORE_B64 }}
           STORE_PASSWORD: ${{ secrets.QINGLIAO_RELEASE_STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.QINGLIAO_RELEASE_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.QINGLIAO_RELEASE_KEY_PASSWORD }}
           CERT_SHA256: ${{ secrets.QINGLIAO_RELEASE_CERT_SHA256 }}
         run: |
           set -euo pipefail
+          # Existing installations use the original PKCS12 signing identity.
+          if [ -z "$KEYSTORE_BASE64" ] && [ -n "$LEGACY_KEYSTORE_B64" ]; then
+            KEYSTORE_BASE64="$LEGACY_KEYSTORE_B64"
+            KEY_ALIAS="${KEY_ALIAS:-qingliao-release}"
+            KEY_PASSWORD="${KEY_PASSWORD:-$STORE_PASSWORD}"
+            CERT_SHA256="${CERT_SHA256:-76c1f82df878d1712f5ca20f25f76ed8f3b6d135c3e004f9e7830f73a3f1be50}"
+          fi
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ] && [ -n "$CERT_SHA256" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/qingliao-release.jks"
-            {
-              echo "QINGLIAO_RELEASE_STORE_FILE=$RUNNER_TEMP/qingliao-release.jks"
-              echo "QINGLIAO_RELEASE_STORE_PASSWORD=$STORE_PASSWORD"
-              echo "QINGLIAO_RELEASE_KEY_ALIAS=$KEY_ALIAS"
-              echo "QINGLIAO_RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
-              echo "QINGLIAO_RELEASE_CERT_SHA256=$CERT_SHA256"
-            } >> "$GITHUB_ENV"
+            umask 077
+            export QINGLIAO_RELEASE_STORE_FILE="$RUNNER_TEMP/qingliao-release.jks"
+            trap 'rm -f -- "$QINGLIAO_RELEASE_STORE_FILE"' EXIT
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$QINGLIAO_RELEASE_STORE_FILE"
+            unset KEYSTORE_BASE64 LEGACY_KEYSTORE_B64
+            export QINGLIAO_RELEASE_STORE_PASSWORD="$STORE_PASSWORD"
+            export QINGLIAO_RELEASE_KEY_ALIAS="$KEY_ALIAS"
+            export QINGLIAO_RELEASE_KEY_PASSWORD="$KEY_PASSWORD"
+            export QINGLIAO_RELEASE_CERT_SHA256="$CERT_SHA256"
+            ./gradlew --no-daemon assembleRelease verifyReleaseCertificate
             echo "available=true" >> "$GITHUB_OUTPUT"
             echo "variant=release" >> "$GITHUB_OUTPUT"
           elif [ -n "$KEYSTORE_BASE64$STORE_PASSWORD$KEY_ALIAS$KEY_PASSWORD$CERT_SHA256" ]; then
@@ -72,11 +83,6 @@ jobs:
             echo "variant=debug" >> "$GITHUB_OUTPUT"
             echo "::notice::Release signing secrets absent; building debug APK only."
           fi
-
-      - name: Build signed release APK and verify certificate
-        if: steps.signing.outputs.available == 'true'
-        working-directory: android
-        run: ./gradlew --no-daemon assembleRelease verifyReleaseCertificate
 
       - name: Build debug APK without signing secrets
         if: steps.signing.outputs.available != 'true'
